@@ -15,6 +15,11 @@ try:
 except ImportError:
     PdfReader = None
 
+try:
+    from accident_dashboard import render_accident_dashboard
+except Exception:
+    render_accident_dashboard = None
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ARCHIVE_DIR = os.path.join(BASE_DIR, "archive_files")
 ARCHIVE_META_PATH = os.path.join(BASE_DIR, "archive_index.json")
@@ -28,7 +33,7 @@ st.set_page_config(
 )
 
 if "section" not in st.session_state:
-    st.session_state.section = "home"  # "home", "law", "official_docs"
+    st.session_state.section = "home"  # "home", "law", "official_docs", "dashboard"
 if "selected_law_file" not in st.session_state:
     st.session_state.selected_law_file = None
 if "doc_tab" not in st.session_state:
@@ -630,6 +635,10 @@ with st.sidebar:
         st.session_state.section = "official_docs"
         st.rerun()
 
+    if st.button("🚦 Зам тээврийн осол (Дашбоурд)", use_container_width=True, key="side_dash_btn"):
+        st.session_state.section = "dashboard"
+        st.rerun()
+
     if st.session_state.docs_unlocked:
         if st.button("🔒 Албан бичиг түгжих", use_container_width=True, key="side_lock_btn"):
             st.session_state.docs_unlocked = False
@@ -657,7 +666,7 @@ st.markdown("""
 if st.session_state.section == "home":
     st.markdown("### 🔹 Үндсэн цэс — Сонголтоо хийнэ үү")
 
-    c1, c2 = st.columns(2)
+    c1, c2, c3 = st.columns(3)
 
     with c1:
         st.markdown("""
@@ -683,6 +692,19 @@ if st.session_state.section == "home":
         """, unsafe_allow_html=True)
         if st.button("📄 Албан бичиг нээх", use_container_width=True, type="primary"):
             st.session_state.section = "official_docs"
+            st.rerun()
+
+    with c3:
+        st.markdown("""
+            <div class="menu-card">
+                <div class="menu-card-title">🚦 Зам тээврийн осол (Дашбоурд)</div>
+                <div class="menu-card-desc">
+                    21 аймаг ба Улаанбаатарын осол, нас баралт, гэмтэл, шалтгаан, хэлбэр, гараг, цагийн график.
+                </div>
+            </div>
+        """, unsafe_allow_html=True)
+        if st.button("🚦 Дашбоурд нээх", use_container_width=True, type="primary"):
+            st.session_state.section = "dashboard"
             st.rerun()
 
 elif st.session_state.section == "law":
@@ -740,3 +762,13 @@ elif st.session_state.section == "official_docs":
             render_archive_create_ui()
         else:
             render_archive_search_ui()
+
+elif st.session_state.section == "dashboard":
+    if st.button("⬅️ Үндсэн нүүр рүү буцах"):
+        st.session_state.section = "home"
+        st.rerun()
+
+    if render_accident_dashboard is not None:
+        render_accident_dashboard()
+    else:
+        st.error("`accident_dashboard.py` файлыг ачаалж чадсангүй. Файлын нэр болон синтакс алдаа байгаа эсэхийг шалгана уу.")

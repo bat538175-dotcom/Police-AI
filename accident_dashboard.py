@@ -65,20 +65,23 @@ WMO_CODE_MN = {
     45: "🌫️ Манантай",
     48: "🌫️ Хяруутай манан",
     51: "🌦️ Шиврээ бороо",
-    53: "🌧️ Дунд зэргийн бороо",
+    53: "🌧️ Дунд бороо",
     55: "🌧️ Ширүүн бороо",
-    61: "🌧️ Бага зэргийн бороо",
+    61: "🌧️ Бага бороо",
     63: "🌧️ Бороотой",
     65: "⛈️ Ширүүн бороо",
     71: "🌨️ Бага зэргийн цас",
     73: "❄️ Цас орно",
     75: "❄️ Их цас орно",
     77: "🌨️ Цасан ширхэг",
-    80: "🌦️ Түр зуурын бороо",
+    80: "🌦️ Түр бороо",
     85: "🌨️ Түр зуурын цас",
     86: "❄️ Цасан шуурга",
     95: "⛈️ Аянга цахилгаантай",
 }
+
+SNOW_CODES = {71, 73, 75, 77, 85, 86}
+RAIN_CODES = {51, 53, 55, 61, 63, 65, 80, 95}
 
 
 def _find_file(candidates: list[str]) -> str | None:
@@ -136,10 +139,14 @@ def _transcribe_voice_to_text(audio_bytes_io, temp_name="temp_voice_dash.wav") -
 
 
 @st.cache_data(ttl=900, show_spinner=False)
-def _fetch_weather_forecast(lat: float, lon: float) -> dict | None:
+def _fetch_all_regions_weather() -> dict:
+    """Улаанбаатар + 21 аймгийн одоогийн болон ойрын 5 хоногийн цаг агаарын мэдээллийг нэг дор татна."""
+    names = list(REGION_COORDS.keys())
+    lats = ",".join(str(REGION_COORDS[n][0]) for n in names)
+    lons = ",".join(str(REGION_COORDS[n][1]) for n in names)
     params = urllib.parse.urlencode({
-        "latitude": lat,
-        "longitude": lon,
+        "latitude": lats,
+        "longitude": lons,
         "current": "temperature_2m,apparent_temperature,precipitation,snowfall,weather_code,wind_speed_10m",
         "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,snowfall_sum,wind_speed_10m_max",
         "timezone": "Asia/Ulaanbaatar",
@@ -148,91 +155,134 @@ def _fetch_weather_forecast(lat: float, lon: float) -> dict | None:
     url = f"https://api.open-meteo.com/v1/forecast?{params}"
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "Police-AI-Dashboard/1.0"})
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            raw = json.loads(resp.read().decode("utf-8"))
+        if isinstance(raw, list):
+            return {names[i]: raw[i] for i in range(min(len(names), len(raw)))}
+        if isinstance(raw, dict):
+            return {names[0]: raw}
     except Exception:
-        return None
+        pass
+    return {}
 
 
 def _render_weather_and_live_traffic():
-    st.subheader("🌤️ Цаг агаарын урьдчилсан мэдээ & 🚦 Улаанбаатарын бодит цагийн хөдөлгөөн")
+    with st.expander("🌤️ Цаг агаарын аюултай үзэгдлийн сэрэмжлүүлэг & 🚦 УБ замын хөдөлгөөн (Бодит цаг)", expanded=True):
+        all_weather = _fetch_all_regions_weather()
 
-    w_col, t_col = st.columns([1.05, 1.25])
+        # Улсын хэмжээнд одоо цас/шуургатай болон цаашид аюултай болох бүс нутгуудыг шүүх
+        now_danger = []
+        future_danger = []
+        for reg_name, w_obj in all_weather.items():
+            cur = w_obj.get("current", {})
+            c_code = int(cur.get("weather_code", 0))
+            c_snow = float(cur.get("snowfall", 0) or 0)
+            c_temp = float(cur.get("temperature_2m", 0) or 0)
+            c_wind = float(cur.get("wind_speed_10m", 0) or 0)
 
-    with w_col:
-        st.markdown("#### 🌡️ Цаг агаарын төлөв ба Замын халтиргааны эрсдэл")
-        region_names = ["Улаанбаатар"] + sorted([k for k in REGION_COORDS.keys() if k != "Улаанбаатар"])
-        sel_weather_reg = st.selectbox("Бүс нутаг сонгох:", region_names, key="weather_region_select")
-        lat, lon, _ = REGION_COORDS[sel_weather_reg]
-        w_data = _fetch_weather_forecast(lat, lon)
+            if c_snow > 0 or c_code in SNOW_CODES or c_wind >= 35:
+                now_danger.append(f"**{reg_name}** ({WMO_CODE_MN.get(c_code, '❄️ Цас')}, {c_temp:.0f}°C, салхи {c_wind:.0f} км/ц)")
+            elif c_code in RAIN_CODES:
+                now_danger.append(f"**{reg_name}** ({WMO_CODE_MN.get(c_code, '🌧️ Бороо')}, {c_temp:.0f}°C)")
 
-        if w_data and "current" in w_data:
-            cur = w_data["current"]
-            temp = cur.get("temperature_2m", 0)
-            feels = cur.get("apparent_temperature", temp)
-            wind = cur.get("wind_speed_10m", 0)
-            snow = cur.get("snowfall", 0)
-            precip = cur.get("precipitation", 0)
-            wcode = int(cur.get("weather_code", 0))
-            w_desc = WMO_CODE_MN.get(wcode, "🌤️ Тогтуун")
+            daily = w_obj.get("daily", {})
+            d_times = daily.get("time", [])
+            d_codes = daily.get("weather_code", [])
+            d_snows = daily.get("snowfall_sum", [])
+            d_mins = daily.get("temperature_2m_min", [])
+            for idx in range(1, len(d_times)):
+                dc = int(d_codes[idx]) if idx < len(d_codes) else 0
+                ds = float(d_snows[idx] or 0) if idx < len(d_snows) else 0.0
+                dmin = float(d_mins[idx] or 0) if idx < len(d_mins) else 0.0
+                if ds >= 0.5 or dc in SNOW_CODES:
+                    future_danger.append(f"**{reg_name}** ({d_times[idx][5:]}: {WMO_CODE_MN.get(dc, '❄️ Цас')}, {ds:.1f} см)")
+                    break
+                elif dmin <= -28:
+                    future_danger.append(f"**{reg_name}** ({d_times[idx][5:]}: хэт хүйтэн {dmin:.0f}°C)")
+                    break
 
-            c1, c2, c3 = st.columns(3)
-            c1.metric("Одоогийн хэм", f"{temp:.1f}°C", f"Мэдрэгдэх: {feels:.1f}°C")
-            c2.metric("Цаг агаар", w_desc, f"Хур тунадас: {precip} мм")
-            c3.metric("Салхины хурд", f"{wind:.1f} км/ц", f"Цас: {snow} см")
-
-            # Замын нөхцөлийн автоматаар үнэлсэн анхааруулга
-            if snow > 0 or wcode in (71, 73, 75, 77, 85, 86):
-                st.error("⚠️ **Замын эрсдэл ӨНДӨР:** Цас орж байгаа тул замд халтиргаа гулгаа үүсэж, тоормосны зам уртсах эрсдэлтэй!")
-            elif temp <= -20:
-                st.warning("❄️ **Хүйтний анхааруулга:** Хэт хүйтэн тул утаа/уурнаас үүдэн үзэгдэх орчин хязгаарлагдах болон зам мөстөх эрсдэлтэй.")
-            elif precip > 0:
-                st.warning("🌧️ **Нойтон замын анхааруулга:** Бороотой тул хурд тохируулж, хоорондын зай барихыг анхааруулна уу.")
+        # 1. Цас орж буй болон цаашид аюултай болох анхааруулах цонх
+        a_col1, a_col2 = st.columns(2)
+        with a_col1:
+            if now_danger:
+                st.error("🚨 **Одоо цас/хур тунадас, шуургатай аюултай бүсүүд:** " + " • ".join(now_danger[:8]))
             else:
-                st.success("✅ **Замын цаг агаарын нөхцөл хэвийн:** Хур тунадасгүй байна.")
+                st.success("✅ **Одоогийн байдлаар:** Улс даяар цасан шуурга, хүчтэй хур тунадас бүртгэгдээгүй байна.")
+        with a_col2:
+            if future_danger:
+                st.warning("⚠️ **Ойрын өдрүүдэд цас орох / халтиргаа үүсэх бүсүүд:** " + " • ".join(future_danger[:8]))
+            else:
+                st.info("📅 **Ойрын 5 хоногт:** Их хэмжээний цас, шуурганы аюултай үзэгдэл хүлээгдэхгүй байна.")
 
-            daily = w_data.get("daily", {})
-            dates = daily.get("time", [])
-            if dates:
-                rows = []
-                for idx, d_str in enumerate(dates):
-                    dc = int(daily.get("weather_code", [0] * len(dates))[idx])
-                    rows.append({
-                        "Огноо": d_str,
-                        "Төлөв": WMO_CODE_MN.get(dc, "🌤️"),
-                        "Өдөртөө (°C)": daily.get("temperature_2m_max", [0] * len(dates))[idx],
-                        "Шөнөдөө (°C)": daily.get("temperature_2m_min", [0] * len(dates))[idx],
-                        "Цас (см)": daily.get("snowfall_sum", [0] * len(dates))[idx],
-                        "Салхи (км/ц)": daily.get("wind_speed_10m_max", [0] * len(dates))[idx],
-                    })
-                st.markdown("**Ойрын 5 хоногийн урьдчилсан төлөв:**")
-                st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
-        else:
-            st.info("Цаг агаарын сервертэй түр холбогдож чадсангүй. Хэсэг хугацааны дараа дахин ачаална уу.")
+        # 2. Компакт 2 багана: Зүүн талд Цаг агаар, Баруун талд Бодит цагийн замын хөдөлгөөн
+        w_col, t_col = st.columns([1.0, 1.2])
 
-    with t_col:
-        st.markdown("#### 🚗 Улаанбаатар хотын замын хөдөлгөөний эрчим (Бодит цаг)")
-        ub_area = st.selectbox("Хянах бүс / Дүүрэг:", list(UB_DISTRICTS_COORDS.keys()), key="ub_traffic_zone")
-        t_lat, t_lon, t_zoom = UB_DISTRICTS_COORDS[ub_area]
+        with w_col:
+            region_names = ["Улаанбаатар"] + sorted([k for k in REGION_COORDS.keys() if k != "Улаанбаатар"])
+            sel_weather_reg = st.selectbox("Бүс нутгийн цаг агаар:", region_names, key="weather_region_select")
+            w_data = all_weather.get(sel_weather_reg)
 
-        # Google Maps бодит цагийн хөдөлгөөний давхарга (layer=t)
-        gmaps_traffic_url = f"https://maps.google.com/maps?q={t_lat},{t_lon}&z={t_zoom}&layer=t&output=embed"
-        components.html(
-            f"""
-            <div style="border-radius: 12px; overflow: hidden; border: 1.5px solid rgba(56, 189, 248, 0.45); box-shadow: 0 4px 16px rgba(0,0,0,0.35);">
-                <iframe
-                    src="{gmaps_traffic_url}"
-                    width="100%"
-                    height="395"
-                    style="border:0; display:block;"
-                    loading="lazy"
-                    referrerpolicy="no-referrer-when-downgrade">
-                </iframe>
-            </div>
-            """,
-            height=405,
-        )
-        st.caption("🟢 Ногоон: Чөлөөтэй  |  🟠 Улбар шар: Дунд зэргийн ачаалалтай  |  🔴 Улаан / Хүрэн: Түгжрэлтэй (Шууд шинэчлэгдэнэ)")
+            if w_data and "current" in w_data:
+                cur = w_data["current"]
+                temp = cur.get("temperature_2m", 0)
+                wind = cur.get("wind_speed_10m", 0)
+                snow = cur.get("snowfall", 0)
+                wcode = int(cur.get("weather_code", 0))
+                w_desc = WMO_CODE_MN.get(wcode, "🌤️ Тогтуун")
+
+                m1, m2, m3 = st.columns(3)
+                m1.metric("Одоо", f"{temp:.1f}°C", w_desc)
+                m2.metric("Цас", f"{snow} см", f"Салхи: {wind:.0f} км/ц")
+                risk_txt = "ӨНДӨР" if (snow > 0 or wcode in SNOW_CODES or temp <= -22) else "ХЭВИЙН"
+                m3.metric("Замын эрсдэл", risk_txt, "Халтиргаа/үзэгдэх орчин")
+
+                daily = w_data.get("daily", {})
+                dates = daily.get("time", [])
+                if dates:
+                    rows = []
+                    for idx, d_str in enumerate(dates):
+                        dc = int(daily.get("weather_code", [0] * len(dates))[idx])
+                        rows.append({
+                            "Огноо": d_str[5:],
+                            "Төлөв": WMO_CODE_MN.get(dc, "🌤️"),
+                            "Өдөр": f"{daily.get('temperature_2m_max', [0] * len(dates))[idx]:.0f}°",
+                            "Шөнө": f"{daily.get('temperature_2m_min', [0] * len(dates))[idx]:.0f}°",
+                            "Цас": f"{daily.get('snowfall_sum', [0] * len(dates))[idx]:.1f}см",
+                        })
+                    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True, height=205)
+            else:
+                st.info("Цаг агаарын мэдээлэл ачаалж байна...")
+
+        with t_col:
+            ub_area = st.selectbox("УБ замын хөдөлгөөний бүс (Бодит цаг):", list(UB_DISTRICTS_COORDS.keys()), key="ub_traffic_zone")
+            t_lat, t_lon, t_zoom = UB_DISTRICTS_COORDS[ub_area]
+
+            # Yandex Maps бодит цагийн замын ачаалал (l=map,trf) + хуруугаар чөлөөтэй гүйлгэх (touch-action)
+            yandex_traffic_url = f"https://yandex.com/map-widget/v1/?ll={t_lon}%2C{t_lat}&z={t_zoom}&l=map%2Ctrf"
+            components.html(
+                f"""
+                <div style="
+                    width: 100%;
+                    height: 270px;
+                    border-radius: 10px;
+                    overflow: hidden;
+                    border: 1px solid rgba(56, 189, 248, 0.45);
+                    touch-action: pan-x pan-y pinch-zoom;
+                    -webkit-overflow-scrolling: touch;
+                ">
+                    <iframe
+                        src="{yandex_traffic_url}"
+                        width="100%"
+                        height="270"
+                        frameborder="0"
+                        allowfullscreen="true"
+                        style="border:0; display:block; touch-action: auto; pointer-events: auto;">
+                    </iframe>
+                </div>
+                """,
+                height=276,
+            )
+            st.caption("🟢 Ногоон: Чөлөөтэй | 🟡 Шар: Дунд | 🔴 Улаан: Түгжрэлтэй (Хуруугаар чирч хөдөлгөнө)")
 
 
 def _build_dashboard_context(reg_df: pd.DataFrame, summary_rows: dict, categories: dict, period_label: str) -> str:
@@ -739,9 +789,7 @@ def render_accident_dashboard():
     ub_share = (ub["accidents"] / nat["accidents"] * 100) if nat["accidents"] else 0.0
     k4.metric("Нийслэлийн ослын эзлэх хувь", f"{ub_share:.1f}%", f"Нас баралтын орон нутгийн хувь: {(loc['deaths']/nat['deaths']*100 if nat['deaths'] else 0):.1f}%")
 
-    st.divider()
-
-    # 2. Цаг агаарын урьдчилсан мэдээ & Улаанбаатарын бодит цагийн замын хөдөлгөөн
+    # 2. Компакт цаг агаарын сэрэмжлүүлэг & УБ бодит цагийн хөдөлгөөн
     _render_weather_and_live_traffic()
 
     st.divider()

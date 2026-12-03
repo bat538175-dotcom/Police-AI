@@ -1,12 +1,15 @@
 import io
 import json
 import os
+import urllib.parse
+import urllib.request
 import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import speech_recognition as sr
 import streamlit as st
+import streamlit.components.v1 as components
 
 try:
     from google import genai
@@ -41,6 +44,40 @@ REGION_COORDS = {
     "Хөвсгөл": (49.634, 100.162, "Аймаг"),
     "Хэнтий": (47.319, 109.657, "Аймаг"),
     "Улаанбаатар": (47.886, 106.905, "Нийслэл"),
+}
+
+UB_DISTRICTS_COORDS = {
+    "Улаанбаатар (Төв хэсэг)": (47.9188, 106.9176, 13),
+    "Баянзүрх дүүрэг": (47.9160, 106.9850, 13),
+    "Сонгинохайрхан дүүрэг": (47.9180, 106.8150, 13),
+    "Хан-Уул дүүрэг": (47.8930, 106.8950, 13),
+    "Сүхбаатар дүүрэг": (47.9250, 106.9180, 14),
+    "Чингэлтэй дүүрэг": (47.9260, 106.9020, 14),
+    "Баянгол дүүрэг": (47.9130, 106.8720, 14),
+    "Налайх дүүрэг": (47.7450, 107.2600, 13),
+}
+
+WMO_CODE_MN = {
+    0: "☀️ Цэлмэг",
+    1: "🌤️ Багавтар үүлтэй",
+    2: "⛅ Үүлэрхэг",
+    3: "☁️ Бүрхэг",
+    45: "🌫️ Манантай",
+    48: "🌫️ Хяруутай манан",
+    51: "🌦️ Шиврээ бороо",
+    53: "🌧️ Дунд зэргийн бороо",
+    55: "🌧️ Ширүүн бороо",
+    61: "🌧️ Бага зэргийн бороо",
+    63: "🌧️ Бороотой",
+    65: "⛈️ Ширүүн бороо",
+    71: "🌨️ Бага зэргийн цас",
+    73: "❄️ Цас орно",
+    75: "❄️ Их цас орно",
+    77: "🌨️ Цасан ширхэг",
+    80: "🌦️ Түр зуурын бороо",
+    85: "🌨️ Түр зуурын цас",
+    86: "❄️ Цасан шуурга",
+    95: "⛈️ Аянга цахилгаантай",
 }
 
 
@@ -96,6 +133,106 @@ def _transcribe_voice_to_text(audio_bytes_io, temp_name="temp_voice_dash.wav") -
     with sr.AudioFile(temp_name) as source:
         audio_content = recognizer.record(source)
         return recognizer.recognize_google(audio_content, language="mn-MN")
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _fetch_weather_forecast(lat: float, lon: float) -> dict | None:
+    params = urllib.parse.urlencode({
+        "latitude": lat,
+        "longitude": lon,
+        "current": "temperature_2m,apparent_temperature,precipitation,snowfall,weather_code,wind_speed_10m",
+        "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,snowfall_sum,wind_speed_10m_max",
+        "timezone": "Asia/Ulaanbaatar",
+        "forecast_days": 5,
+    })
+    url = f"https://api.open-meteo.com/v1/forecast?{params}"
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Police-AI-Dashboard/1.0"})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return None
+
+
+def _render_weather_and_live_traffic():
+    st.subheader("🌤️ Цаг агаарын урьдчилсан мэдээ & 🚦 Улаанбаатарын бодит цагийн хөдөлгөөн")
+
+    w_col, t_col = st.columns([1.05, 1.25])
+
+    with w_col:
+        st.markdown("#### 🌡️ Цаг агаарын төлөв ба Замын халтиргааны эрсдэл")
+        region_names = ["Улаанбаатар"] + sorted([k for k in REGION_COORDS.keys() if k != "Улаанбаатар"])
+        sel_weather_reg = st.selectbox("Бүс нутаг сонгох:", region_names, key="weather_region_select")
+        lat, lon, _ = REGION_COORDS[sel_weather_reg]
+        w_data = _fetch_weather_forecast(lat, lon)
+
+        if w_data and "current" in w_data:
+            cur = w_data["current"]
+            temp = cur.get("temperature_2m", 0)
+            feels = cur.get("apparent_temperature", temp)
+            wind = cur.get("wind_speed_10m", 0)
+            snow = cur.get("snowfall", 0)
+            precip = cur.get("precipitation", 0)
+            wcode = int(cur.get("weather_code", 0))
+            w_desc = WMO_CODE_MN.get(wcode, "🌤️ Тогтуун")
+
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Одоогийн хэм", f"{temp:.1f}°C", f"Мэдрэгдэх: {feels:.1f}°C")
+            c2.metric("Цаг агаар", w_desc, f"Хур тунадас: {precip} мм")
+            c3.metric("Салхины хурд", f"{wind:.1f} км/ц", f"Цас: {snow} см")
+
+            # Замын нөхцөлийн автоматаар үнэлсэн анхааруулга
+            if snow > 0 or wcode in (71, 73, 75, 77, 85, 86):
+                st.error("⚠️ **Замын эрсдэл ӨНДӨР:** Цас орж байгаа тул замд халтиргаа гулгаа үүсэж, тоормосны зам уртсах эрсдэлтэй!")
+            elif temp <= -20:
+                st.warning("❄️ **Хүйтний анхааруулга:** Хэт хүйтэн тул утаа/уурнаас үүдэн үзэгдэх орчин хязгаарлагдах болон зам мөстөх эрсдэлтэй.")
+            elif precip > 0:
+                st.warning("🌧️ **Нойтон замын анхааруулга:** Бороотой тул хурд тохируулж, хоорондын зай барихыг анхааруулна уу.")
+            else:
+                st.success("✅ **Замын цаг агаарын нөхцөл хэвийн:** Хур тунадасгүй байна.")
+
+            daily = w_data.get("daily", {})
+            dates = daily.get("time", [])
+            if dates:
+                rows = []
+                for idx, d_str in enumerate(dates):
+                    dc = int(daily.get("weather_code", [0] * len(dates))[idx])
+                    rows.append({
+                        "Огноо": d_str,
+                        "Төлөв": WMO_CODE_MN.get(dc, "🌤️"),
+                        "Өдөртөө (°C)": daily.get("temperature_2m_max", [0] * len(dates))[idx],
+                        "Шөнөдөө (°C)": daily.get("temperature_2m_min", [0] * len(dates))[idx],
+                        "Цас (см)": daily.get("snowfall_sum", [0] * len(dates))[idx],
+                        "Салхи (км/ц)": daily.get("wind_speed_10m_max", [0] * len(dates))[idx],
+                    })
+                st.markdown("**Ойрын 5 хоногийн урьдчилсан төлөв:**")
+                st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+        else:
+            st.info("Цаг агаарын сервертэй түр холбогдож чадсангүй. Хэсэг хугацааны дараа дахин ачаална уу.")
+
+    with t_col:
+        st.markdown("#### 🚗 Улаанбаатар хотын замын хөдөлгөөний эрчим (Бодит цаг)")
+        ub_area = st.selectbox("Хянах бүс / Дүүрэг:", list(UB_DISTRICTS_COORDS.keys()), key="ub_traffic_zone")
+        t_lat, t_lon, t_zoom = UB_DISTRICTS_COORDS[ub_area]
+
+        # Google Maps бодит цагийн хөдөлгөөний давхарга (layer=t)
+        gmaps_traffic_url = f"https://maps.google.com/maps?q={t_lat},{t_lon}&z={t_zoom}&layer=t&output=embed"
+        components.html(
+            f"""
+            <div style="border-radius: 12px; overflow: hidden; border: 1.5px solid rgba(56, 189, 248, 0.45); box-shadow: 0 4px 16px rgba(0,0,0,0.35);">
+                <iframe
+                    src="{gmaps_traffic_url}"
+                    width="100%"
+                    height="395"
+                    style="border:0; display:block;"
+                    loading="lazy"
+                    referrerpolicy="no-referrer-when-downgrade">
+                </iframe>
+            </div>
+            """,
+            height=405,
+        )
+        st.caption("🟢 Ногоон: Чөлөөтэй  |  🟠 Улбар шар: Дунд зэргийн ачаалалтай  |  🔴 Улаан / Хүрэн: Түгжрэлтэй (Шууд шинэчлэгдэнэ)")
 
 
 def _build_dashboard_context(reg_df: pd.DataFrame, summary_rows: dict, categories: dict, period_label: str) -> str:
@@ -594,6 +731,7 @@ def render_accident_dashboard():
     ub = summary_rows.get("Улаанбаатар", {"accidents": 0, "deaths": 0, "injured": 0})
     loc = summary_rows.get("Орон нутаг", {"accidents": 0, "deaths": 0, "injured": 0})
 
+    # 1. Дээд KPI картууд
     k1, k2, k3, k4 = st.columns(4)
     k1.metric("Бүртгэгдсэн осол", f"{nat['accidents']:,}", f"УБ: {ub['accidents']:,} | Орон нутаг: {loc['accidents']:,}")
     k2.metric("Нас барсан хүн", f"{nat['deaths']:,}", f"Орон нутаг: {loc['deaths']:,} | УБ: {ub['deaths']:,}")
@@ -603,6 +741,12 @@ def render_accident_dashboard():
 
     st.divider()
 
+    # 2. Цаг агаарын урьдчилсан мэдээ & Улаанбаатарын бодит цагийн замын хөдөлгөөн
+    _render_weather_and_live_traffic()
+
+    st.divider()
+
+    # 3. Монгол Улсын газрын зураг (Орон нутаг & Нийслэл)
     st.subheader("🗺️ Монгол Улсын газрын зураг (21 аймаг ба Улаанбаатар)")
     map_col1, map_col2 = st.columns([1, 3])
     with map_col1:
@@ -699,6 +843,7 @@ def render_accident_dashboard():
 
     st.divider()
 
+    # 4. Шалтгаан ба Хэлбэр ангилал
     st.subheader("📌 Ослын шалтгаан ба хэлбэрийн ангилал")
     t1, t2, t3, t4 = st.tabs([
         "🔍 Ослын шалтгаан",
@@ -794,4 +939,5 @@ def render_accident_dashboard():
 
     st.divider()
 
+    # 5. Дашбоурдын AI Чатбот ба Автомат эрсдэлийн үнэлгээ, хийх ажлын чиглэл
     _render_ai_assistant_section(reg_df, summary_rows, categories, period_label)

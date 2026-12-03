@@ -69,7 +69,7 @@ def _call_gemini(prompt: str, system_instruction: str) -> str:
         return "⚠️ `google-genai` сан суугаагүй байна. `requirements.txt` файлд `google-genai` нэмж дахин ачаална уу."
 
     client = genai.Client(api_key=api_key)
-    models_to_try = ["gemini-3.8-flash", "gemini-2.5-flash"]
+    models_to_try = ["gemini-3.5-flash-lite", "gemini-3.8-flash"]
     last_err = None
     for model_name in models_to_try:
         try:

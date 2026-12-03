@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
+import speech_recognition as sr
 import streamlit as st
 
 try:
@@ -86,6 +87,15 @@ def _call_gemini(prompt: str, system_instruction: str) -> str:
             last_err = e
             continue
     return f"⚠️ Gemini AI-тай холбогдоход алдаа гарлаа: {last_err}"
+
+
+def _transcribe_voice_to_text(audio_bytes_io, temp_name="temp_voice_dash.wav") -> str:
+    with open(temp_name, "wb") as f:
+        f.write(audio_bytes_io.getbuffer())
+    recognizer = sr.Recognizer()
+    with sr.AudioFile(temp_name) as source:
+        audio_content = recognizer.record(source)
+        return recognizer.recognize_google(audio_content, language="mn-MN")
 
 
 def _build_dashboard_context(reg_df: pd.DataFrame, summary_rows: dict, categories: dict, period_label: str) -> str:
@@ -256,10 +266,12 @@ def _render_ai_assistant_section(reg_df: pd.DataFrame, summary_rows: dict, categ
                     "role": "assistant",
                     "content": (
                         f"Сайн байна уу! Би **{period_label}**-ийн зам тээврийн ослын статистик өгөгдөл дээр ажиллах туслах байна. "
-                        "Осолд бүртгэгдсэн тоо, нас баралт, гэмтэл, шалтгаан, хэлбэр, цаг, гарагийн харьцуулалт болон дүгнэлт санал асууж болно."
+                        "Та бичиж эсвэл микрофоноор ярьж асуулт асуух боломжтой."
                     ),
                 }
             ]
+        if "last_voice_dash_sig" not in st.session_state:
+            st.session_state.last_voice_dash_sig = ""
 
         q_col1, q_col2, q_col3 = st.columns(3)
         quick_prompt = None
@@ -273,12 +285,31 @@ def _render_ai_assistant_section(reg_df: pd.DataFrame, summary_rows: dict, categ
             if st.button("🕒 Оргил цаг ба гараг", use_container_width=True, key="ai_q_peak"):
                 quick_prompt = "Осол хамгийн их бүртгэгдэж буй цагийн интервал болон гарагийн ялгааг Улаанбаатар ба орон нутгаар харьцуулж хэлнэ үү."
 
+        st.markdown("##### 🎤 Дуу хоолойгоор асуулт өгөх")
+        voice_audio = st.audio_input("Микрофон дээр дарж асуултаа ярина уу", key="acc_dashboard_voice_input")
+        voice_prompt = None
+        if voice_audio is not None:
+            raw_bytes = voice_audio.getvalue()
+            sig = f"{len(raw_bytes)}_{hash(raw_bytes[:200])}"
+            if sig != st.session_state.last_voice_dash_sig:
+                try:
+                    spoken = _transcribe_voice_to_text(voice_audio, "temp_voice_dash.wav")
+                    st.session_state.last_voice_dash_sig = sig
+                    voice_prompt = spoken
+                    st.info(f"🗣️ **Таны ярьсан асуулт:** '{spoken}'")
+                except sr.UnknownValueError:
+                    st.warning("⚠️ Дуу хоолой тодорхой бус байна. Дахин тодорхой ярьж үзнэ үү.")
+                except sr.RequestError:
+                    st.warning("⚠️ Дуу таних үйлчилгээтэй холбогдоход алдаа гарлаа.")
+                except Exception as e:
+                    st.warning(f"⚠️ Дуу танихад алдаа гарлаа: {e}")
+
         for msg in st.session_state.acc_ai_messages:
             with st.chat_message(msg["role"]):
                 st.markdown(msg["content"])
 
         user_msg = st.chat_input("Дашбоурдын тоон өгөгдлийн талаар асуулт бичнэ үү...", key="acc_dashboard_chat_input")
-        prompt_to_send = user_msg or quick_prompt
+        prompt_to_send = user_msg or voice_prompt or quick_prompt
 
         if prompt_to_send:
             st.session_state.acc_ai_messages.append({"role": "user", "content": prompt_to_send})
@@ -305,6 +336,7 @@ def _render_ai_assistant_section(reg_df: pd.DataFrame, summary_rows: dict, categ
         if len(st.session_state.acc_ai_messages) > 1:
             if st.button("🗑️ Чатын түүх цэвэрлэх", key="clear_acc_chat_btn"):
                 st.session_state.acc_ai_messages = st.session_state.acc_ai_messages[:1]
+                st.session_state.last_voice_dash_sig = ""
                 st.rerun()
 
     with sub_tab2:

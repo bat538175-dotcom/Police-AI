@@ -17,7 +17,6 @@ try:
 except ImportError:
     python_docx = None
 
-# 21 аймаг ба Улаанбаатарын ойролцоо координатууд (газрын зургийн цэг/бөмбөлөгт)
 REGION_COORDS = {
     "Архангай": (47.438, 101.456, "Аймаг"),
     "Баян-Өлгий": (48.966, 89.962, "Аймаг"),
@@ -69,7 +68,7 @@ def _call_gemini(prompt: str, system_instruction: str) -> str:
         return "⚠️ `google-genai` сан суугаагүй байна. `requirements.txt` файлд `google-genai` нэмж дахин ачаална уу."
 
     client = genai.Client(api_key=api_key)
-    models_to_try = ["gemini-2.5-flash", "gemini-2.0-flash"]
+    models_to_try = ["gemini-3.8-flash", "gemini-2.5-flash"]
     last_err = None
     for model_name in models_to_try:
         try:
@@ -563,7 +562,6 @@ def render_accident_dashboard():
     ub = summary_rows.get("Улаанбаатар", {"accidents": 0, "deaths": 0, "injured": 0})
     loc = summary_rows.get("Орон нутаг", {"accidents": 0, "deaths": 0, "injured": 0})
 
-    # 1. Дээд KPI картууд
     k1, k2, k3, k4 = st.columns(4)
     k1.metric("Бүртгэгдсэн осол", f"{nat['accidents']:,}", f"УБ: {ub['accidents']:,} | Орон нутаг: {loc['accidents']:,}")
     k2.metric("Нас барсан хүн", f"{nat['deaths']:,}", f"Орон нутаг: {loc['deaths']:,} | УБ: {ub['deaths']:,}")
@@ -573,7 +571,6 @@ def render_accident_dashboard():
 
     st.divider()
 
-    # 2. Монгол Улсын газрын зураг (Орон нутаг & Нийслэл)
     st.subheader("🗺️ Монгол Улсын газрын зураг (21 аймаг ба Улаанбаатар)")
     map_col1, map_col2 = st.columns([1, 3])
     with map_col1:
@@ -670,7 +667,6 @@ def render_accident_dashboard():
 
     st.divider()
 
-    # 3. Шалтгаан ба Хэлбэр ангилал
     st.subheader("📌 Ослын шалтгаан ба хэлбэрийн ангилал")
     t1, t2, t3, t4 = st.tabs([
         "🔍 Ослын шалтгаан",
@@ -766,5 +762,4 @@ def render_accident_dashboard():
 
     st.divider()
 
-    # 4. Дашбоурдын AI Чатбот ба Автомат эрсдэлийн үнэлгээ, хийх ажлын чиглэл
     _render_ai_assistant_section(reg_df, summary_rows, categories, period_label)

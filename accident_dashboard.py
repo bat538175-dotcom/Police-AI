@@ -1,9 +1,21 @@
+import io
+import json
 import os
 import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
+
+try:
+    from google import genai
+except ImportError:
+    genai = None
+
+try:
+    import docx as python_docx
+except ImportError:
+    python_docx = None
 
 # 21 аймаг ба Улаанбаатарын ойролцоо координатууд (газрын зургийн цэг/бөмбөлөгт)
 REGION_COORDS = {
@@ -39,6 +51,328 @@ def _find_file(candidates: list[str]) -> str | None:
     return None
 
 
+def _get_gemini_api_key() -> str | None:
+    try:
+        if "GEMINI_API_KEY" in st.secrets and str(st.secrets["GEMINI_API_KEY"]).strip():
+            return str(st.secrets["GEMINI_API_KEY"]).strip()
+    except Exception:
+        pass
+    env_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    return env_key if env_key else None
+
+
+def _call_gemini(prompt: str, system_instruction: str) -> str:
+    api_key = _get_gemini_api_key()
+    if not api_key:
+        return "⚠️ `GEMINI_API_KEY` тохируулаагүй байна. Streamlit Cloud-ийн Settings -> Secrets хэсэгт `GEMINI_API_KEY` нэмнэ үү."
+    if genai is None:
+        return "⚠️ `google-genai` сан суугаагүй байна. `requirements.txt` файлд `google-genai` нэмж дахин ачаална уу."
+
+    client = genai.Client(api_key=api_key)
+    models_to_try = ["gemini-2.5-flash", "gemini-2.0-flash"]
+    last_err = None
+    for model_name in models_to_try:
+        try:
+            resp = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config={
+                    "system_instruction": system_instruction,
+                    "temperature": 0.35,
+                },
+            )
+            if resp and getattr(resp, "text", None):
+                return resp.text.strip()
+        except Exception as e:
+            last_err = e
+            continue
+    return f"⚠️ Gemini AI-тай холбогдоход алдаа гарлаа: {last_err}"
+
+
+def _build_dashboard_context(reg_df: pd.DataFrame, summary_rows: dict, categories: dict, period_label: str) -> str:
+    nat = summary_rows.get("Улс", {
+        "accidents": int(reg_df["Осолд бүртгэгдсэн"].sum()),
+        "deaths": int(reg_df["Нас барсан"].sum()),
+        "injured": int(reg_df["Гэмтсэн"].sum()),
+    })
+    ub = summary_rows.get("Улаанбаатар", {"accidents": 0, "deaths": 0, "injured": 0})
+    loc = summary_rows.get("Орон нутаг", {"accidents": 0, "deaths": 0, "injured": 0})
+
+    top_regions_death = reg_df.sort_values("Нас барсан", ascending=False)[
+        ["Бүс нутаг", "Төрөл", "Осолд бүртгэгдсэн", "Нас барсан", "Гэмтсэн"]
+    ].head(8).to_dict(orient="records")
+
+    top_regions_acc = reg_df.sort_values("Осолд бүртгэгдсэн", ascending=False)[
+        ["Бүс нутаг", "Төрөл", "Осолд бүртгэгдсэн", "Нас барсан", "Гэмтсэн"]
+    ].head(8).to_dict(orient="records")
+
+    cause_df = categories.get("Шалтгаан", pd.DataFrame())
+    top_causes = (
+        cause_df.sort_values("Улсын дүн", ascending=False)[["Хэсэг", "Ангилал", "Улаанбаатар", "Орон нутаг", "Улсын дүн"]]
+        .head(10)
+        .to_dict(orient="records")
+        if not cause_df.empty else []
+    )
+
+    shape_df = categories.get("Хэлбэр", pd.DataFrame())
+    top_shapes = (
+        shape_df.sort_values("Улсын дүн", ascending=False)[["Ангилал", "Улаанбаатар", "Орон нутаг", "Улсын дүн"]]
+        .head(8)
+        .to_dict(orient="records")
+        if not shape_df.empty else []
+    )
+
+    veh_df = categories.get("ТХ төрөл", pd.DataFrame())
+    top_veh = (
+        veh_df.sort_values("Улсын дүн", ascending=False)[["Ангилал", "Улаанбаатар", "Орон нутаг", "Улсын дүн"]]
+        .head(7)
+        .to_dict(orient="records")
+        if not veh_df.empty else []
+    )
+
+    dow_df = categories.get("Гараг", pd.DataFrame())
+    dow_records = dow_df[["Ангилал", "Улаанбаатар", "Орон нутаг", "Улсын дүн"]].to_dict(orient="records") if not dow_df.empty else []
+
+    hr_df = categories.get("Цаг", pd.DataFrame())
+    peak_hours = (
+        hr_df.sort_values("Улсын дүн", ascending=False)[["Цаг", "Улаанбаатар", "Орон нутаг", "Улсын дүн"]]
+        .head(5)
+        .to_dict(orient="records")
+        if not hr_df.empty else []
+    )
+
+    payload = {
+        "period": period_label,
+        "summary": {
+            "Улс": nat,
+            "Улаанбаатар": ub,
+            "Орон нутаг": loc,
+        },
+        "top_regions_by_deaths": top_regions_death,
+        "top_regions_by_accidents": top_regions_acc,
+        "top_causes": top_causes,
+        "top_shapes": top_shapes,
+        "top_vehicle_types": top_veh,
+        "by_day_of_week": dow_records,
+        "peak_hours": peak_hours,
+    }
+    return json.dumps(payload, ensure_ascii=False, indent=2)
+
+
+def _compute_rule_risk_score(reg_df: pd.DataFrame, summary_rows: dict, categories: dict) -> dict:
+    nat = summary_rows.get("Улс", {
+        "accidents": int(reg_df["Осолд бүртгэгдсэн"].sum()),
+        "deaths": int(reg_df["Нас барсан"].sum()),
+        "injured": int(reg_df["Гэмтсэн"].sum()),
+    })
+    loc = summary_rows.get("Орон нутаг", {"accidents": 0, "deaths": 0, "injured": 0})
+    ub = summary_rows.get("Улаанбаатар", {"accidents": 0, "deaths": 0, "injured": 0})
+
+    fatality_rate = (nat["deaths"] / nat["accidents"] * 100) if nat["accidents"] else 0.0
+    loc_death_share = (loc["deaths"] / nat["deaths"] * 100) if nat["deaths"] else 0.0
+    ub_acc_share = (ub["accidents"] / nat["accidents"] * 100) if nat["accidents"] else 0.0
+
+    score = 40
+    if fatality_rate >= 3.0:
+        score += 25
+    elif fatality_rate >= 1.5:
+        score += 15
+    else:
+        score += 5
+
+    if loc_death_share >= 65.0:
+        score += 20
+    elif loc_death_share >= 45.0:
+        score += 10
+
+    if ub_acc_share >= 60.0:
+        score += 15
+    elif ub_acc_share >= 40.0:
+        score += 8
+
+    score = min(score, 100)
+    if score >= 75:
+        level = "ӨНДӨР ЭРСДЭЛТЭЙ"
+        badge_color = "🔴"
+    elif score >= 50:
+        level = "ДУНД ЭРСДЭЛТЭЙ"
+        badge_color = "🟡"
+    else:
+        level = "БАГА ЭРСДЭЛТЭЙ"
+        badge_color = "🟢"
+
+    return {
+        "score": score,
+        "level": level,
+        "badge_color": badge_color,
+        "fatality_rate": round(fatality_rate, 2),
+        "loc_death_share": round(loc_death_share, 1),
+        "ub_acc_share": round(ub_acc_share, 1),
+    }
+
+
+def _build_docx_bytes(title: str, period_label: str, content_text: str) -> bytes | None:
+    if python_docx is None:
+        return None
+    doc = python_docx.Document()
+    doc.add_heading(title, level=1)
+    doc.add_paragraph(f"Хугацаа: {period_label}")
+    doc.add_paragraph("")
+    for line in content_text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            doc.add_paragraph("")
+        elif stripped.startswith("### "):
+            doc.add_heading(stripped.replace("### ", "", 1), level=3)
+        elif stripped.startswith("## "):
+            doc.add_heading(stripped.replace("## ", "", 1), level=2)
+        elif stripped.startswith("# "):
+            doc.add_heading(stripped.replace("# ", "", 1), level=1)
+        elif stripped.startswith(("- ", "* ")):
+            doc.add_paragraph(stripped[2:], style="List Bullet")
+        else:
+            doc.add_paragraph(stripped)
+    buf = io.BytesIO()
+    doc.save(buf)
+    buf.seek(0)
+    return buf.getvalue()
+
+
+def _render_ai_assistant_section(reg_df: pd.DataFrame, summary_rows: dict, categories: dict, period_label: str):
+    st.subheader("🤖 Дашбоурдын AI Чатбот & Автомат Эрсдэлийн Үнэлгээ")
+    st.caption("Энэхүү цэс нь дашбоурд дээр ачаалагдсан статистик тоон мэдээлэлд тулгуурлан асуултад хариулж, эрсдэлийн үнэлгээ болон ажлын чиглэл боловсруулна.")
+
+    context_json = _build_dashboard_context(reg_df, summary_rows, categories, period_label)
+    risk_meta = _compute_rule_risk_score(reg_df, summary_rows, categories)
+
+    sub_tab1, sub_tab2 = st.tabs([
+        "💬 Тоон мэдээллийн AI Чатбот",
+        "📊 Эрсдэлийн үнэлгээ & Хийх ажлын чиглэл",
+    ])
+
+    with sub_tab1:
+        if "acc_ai_messages" not in st.session_state:
+            st.session_state.acc_ai_messages = [
+                {
+                    "role": "assistant",
+                    "content": (
+                        f"Сайн байна уу! Би **{period_label}**-ийн зам тээврийн ослын статистик өгөгдөл дээр ажиллах туслах байна. "
+                        "Осолд бүртгэгдсэн тоо, нас баралт, гэмтэл, шалтгаан, хэлбэр, цаг, гарагийн харьцуулалт болон дүгнэлт санал асууж болно."
+                    ),
+                }
+            ]
+
+        q_col1, q_col2, q_col3 = st.columns(3)
+        quick_prompt = None
+        with q_col1:
+            if st.button("📌 Гол дүгнэлт гаргах", use_container_width=True, key="ai_q_summary"):
+                quick_prompt = "Энэ статистик мэдээлэл дээр үндэслэн гол 4 дүгнэлтийг тоо баримттайгаар товч бичнэ үү."
+        with q_col2:
+            if st.button("⚠️ Нас баралт өндөр бүс ба шалтгаан", use_container_width=True, key="ai_q_deaths"):
+                quick_prompt = "Нас баралт хамгийн өндөр байгаа бүс нутгууд болон гол шалтгаан, хэлбэрийг шинжилж өгнө үү."
+        with q_col3:
+            if st.button("🕒 Оргил цаг ба гараг", use_container_width=True, key="ai_q_peak"):
+                quick_prompt = "Осол хамгийн их бүртгэгдэж буй цагийн интервал болон гарагийн ялгааг Улаанбаатар ба орон нутгаар харьцуулж хэлнэ үү."
+
+        for msg in st.session_state.acc_ai_messages:
+            with st.chat_message(msg["role"]):
+                st.markdown(msg["content"])
+
+        user_msg = st.chat_input("Дашбоурдын тоон өгөгдлийн талаар асуулт бичнэ үү...", key="acc_dashboard_chat_input")
+        prompt_to_send = user_msg or quick_prompt
+
+        if prompt_to_send:
+            st.session_state.acc_ai_messages.append({"role": "user", "content": prompt_to_send})
+            with st.chat_message("user"):
+                st.markdown(prompt_to_send)
+
+            sys_inst = (
+                "Та бол Монгол Улсын Тээврийн цагдаагийн албаны зам тээврийн ослын статистик шинжилгээний AI туслах. "
+                "Зөвхөн өгөгдсөн статистик өгөгдөлд (JSON) тулгуурлан монгол хэлээр тодорхой, нягт, тоо баримттай хариул. "
+                "Өгөгдөлд байхгүй зүйлийг зохиож бүү бич; тодорхойгүй бол өгөгдөлд тусгагдаагүй гэж хэл."
+            )
+            full_prompt = (
+                f"Статистик өгөгдөл ({period_label}):\n```json\n{context_json}\n```\n\n"
+                f"Хэрэглэгчийн асуулт: {prompt_to_send}"
+            )
+
+            with st.chat_message("assistant"):
+                with st.spinner("Өгөгдөлд шинжилгээ хийж хариулт боловсруулж байна..."):
+                    reply = _call_gemini(full_prompt, sys_inst)
+                st.markdown(reply)
+
+            st.session_state.acc_ai_messages.append({"role": "assistant", "content": reply})
+
+        if len(st.session_state.acc_ai_messages) > 1:
+            if st.button("🗑️ Чатын түүх цэвэрлэх", key="clear_acc_chat_btn"):
+                st.session_state.acc_ai_messages = st.session_state.acc_ai_messages[:1]
+                st.rerun()
+
+    with sub_tab2:
+        m1, m2, m3 = st.columns(3)
+        m1.metric("Эрсдэлийн оноо", f"{risk_meta['score']} / 100", f"{risk_meta['badge_color']} {risk_meta['level']}")
+        m2.metric("100 осолд ногдох нас баралт", f"{risk_meta['fatality_rate']}%", "Нас баралт / Осол")
+        m3.metric("Орон нутгийн нас баралтын хувь", f"{risk_meta['loc_death_share']}%", f"УБ ослын хувь: {risk_meta['ub_acc_share']}%")
+
+        focus_scope = st.selectbox(
+            "Ажлын чиглэл боловсруулах хамрах хүрээ:",
+            ["Улсын хэмжээнд (Нийслэл + 21 аймаг)", "Улаанбаатар хот", "Орон нутаг (21 аймаг)"],
+            key="risk_plan_scope",
+        )
+
+        if st.button("🚀 Автоматаар эрсдэлийн үнэлгээ хийж, хийх ажлын чиглэл гаргах", type="primary", use_container_width=True, key="gen_risk_plan_btn"):
+            sys_inst_risk = (
+                "Та бол замын хөдөлгөөний аюулгүй байдал, эрсдэлийн удирдлага, цагдаагийн албаны төлөвлөлтийн шинжээч. "
+                "Өгөгдсөн тоон статистикт үндэслэн албан хэрэгцээний, цэгцтэй, хэрэгжихүйц тайлан бич. "
+                "Хариултыг дараах бүтэцтэй гарга:\n"
+                "1. **Эрсдэлийн ерөнхий үнэлгээ** (түвшин, гол эрсдэлийн шалтгаан, онцлог)\n"
+                "2. **Тэргүүлэх эрсдэлт бүс, шалтгаан, цаг/хэлбэр** (тоон баримттай)\n"
+                "3. **Хийх ажлын чиглэл, арга хэмжээ** (урьдчилан сэргийлэх, хяналт шалгалт, эргүүл/хүч хэрэгслийн хуваарилалт, олон нийтэд чиглэсэн ажил — хариуцах чиглэл ба зорилтот үр дүнтэйгээр)."
+            )
+            risk_prompt = (
+                f"Хамрах хүрээ: {focus_scope}\n"
+                f"Урьдчилсан эрсдэлийн индекс: {risk_meta}\n"
+                f"Статистик өгөгдөл:\n```json\n{context_json}\n```\n\n"
+                "Дээрх мэдээлэлд тулгуурлан эрсдэлийн үнэлгээ хийж, хийх ажлын чиглэлийг дэлгэрэнгүй боловсруулж өгнө үү."
+            )
+            with st.spinner("Эрсдэлийн үнэлгээ хийж, хийх ажлын чиглэл боловсруулж байна..."):
+                report_text = _call_gemini(risk_prompt, sys_inst_risk)
+            st.session_state["acc_risk_report_text"] = report_text
+            st.session_state["acc_risk_report_scope"] = focus_scope
+
+        if "acc_risk_report_text" in st.session_state and st.session_state["acc_risk_report_text"]:
+            st.markdown("---")
+            st.markdown(st.session_state["acc_risk_report_text"])
+
+            dl_col1, dl_col2 = st.columns(2)
+            report_str = st.session_state["acc_risk_report_text"]
+            scope_str = st.session_state.get("acc_risk_report_scope", focus_scope)
+
+            with dl_col1:
+                st.download_button(
+                    label="📥 Текст (.txt) хэлбэрээр татах",
+                    data=f"{period_label} | {scope_str}\n\n{report_str}".encode("utf-8"),
+                    file_name="ersdeliin_unelgee_ajliin_chiglel.txt",
+                    mime="text/plain",
+                    use_container_width=True,
+                )
+
+            with dl_col2:
+                docx_bytes = _build_docx_bytes(
+                    "Зам тээврийн ослын эрсдэлийн үнэлгээ ба хийх ажлын чиглэл",
+                    f"{period_label} ({scope_str})",
+                    report_str,
+                )
+                if docx_bytes:
+                    st.download_button(
+                        label="📄 Word (.docx) хэлбэрээр татах",
+                        data=docx_bytes,
+                        file_name="ersdeliin_unelgee_ajliin_chiglel.docx",
+                        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        use_container_width=True,
+                    )
+
+
 @st.cache_data(show_spinner=False)
 def load_accident_data():
     shaltgaan_path = _find_file([
@@ -64,7 +398,6 @@ def load_accident_data():
     )
     raw = pd.read_excel(xls, sheet_name=sheet_name)
 
-    # Бүс нутгийн мөрүүд (6..36: 21 аймаг + 9 дүүрэг) болон нэгтгэл мөрүүд (Улаанбаатар, Орон нутаг, Улс)
     regions_list = []
     for r in range(6, min(37, len(raw))):
         reg_name = str(raw.iloc[r, 1]).strip() if pd.notna(raw.iloc[r, 1]) else ""
@@ -101,7 +434,6 @@ def load_accident_data():
 
     reg_df = pd.DataFrame(regions_list)
 
-    # Улаанбаатар, Орон нутаг, Улс-ийн албан ёсны нэгтгэл мөрүүд
     summary_rows = {}
     for r in range(36, len(raw)):
         label = str(raw.iloc[r, 0]).strip() if pd.notna(raw.iloc[r, 0]) else ""
@@ -120,7 +452,6 @@ def load_accident_data():
                 "injured_cyc": int(pd.to_numeric(raw.iloc[r, 12], errors="coerce") or 0),
             }
 
-    # Шалтгаан, Хэлбэр, ТХ төрөл, Гараг, Цаг-ийн хүснэгтүүдийг нэгтгэх
     categories = {}
 
     def extract_range(col_start: int, col_end: int, section_name: str):
@@ -144,7 +475,6 @@ def load_accident_data():
             })
         return pd.DataFrame(items)
 
-    # Шалтгааны дэд хэсгүүд (13..36 жолооч, 38..43 замын нөхцөл, 45..51 явган/дугуй)
     cause_driver = extract_range(13, 36, "Жолоочийн буруутай үйлдэл")
     cause_road = extract_range(38, 43, "Замын нөхцөл байдлаас")
     cause_ped = extract_range(45, 51, "Явган ба дугуйтай хүний буруу")
@@ -154,7 +484,6 @@ def load_accident_data():
     categories["ТХ төрөл"] = extract_range(63, 73, "Тээврийн хэрэгслийн төрөл")
     categories["Гараг"] = extract_range(75, 81, "Долоо хоногийн гараг")
 
-    # Цаг (83..106 -> 1..24 цаг)
     hour_items = []
     for c in range(83, min(107, raw.shape[1])):
         hr_label = raw.iloc[4, c]
@@ -178,7 +507,6 @@ def load_accident_data():
 def _build_map_dataframe(reg_df: pd.DataFrame, summary_rows: dict) -> pd.DataFrame:
     map_rows = []
 
-    # 21 аймгийн өгөгдөл
     aimags = reg_df[reg_df["Төрөл"] == "Аймаг"]
     for _, row in aimags.iterrows():
         name = row["Бүс нутаг"]
@@ -194,7 +522,6 @@ def _build_map_dataframe(reg_df: pd.DataFrame, summary_rows: dict) -> pd.DataFra
                 "Гэмтсэн": row["Гэмтсэн"],
             })
 
-    # Улаанбаатар хотын нэгтгэл
     ub_acc = summary_rows.get("Улаанбаатар", {}).get(
         "accidents", int(reg_df[reg_df["Төрөл"] == "Нийслэлийн дүүрэг"]["Осолд бүртгэгдсэн"].sum())
     )
@@ -265,7 +592,6 @@ def render_accident_dashboard():
     map_df = _build_map_dataframe(reg_df, summary_rows)
     fig_map = go.Figure()
 
-    # Монгол Улсын ерөнхий хүрээг тодотгох арын цэгүүд (зөвхөн харагдах хүрээг тогтвортой байлгах зорилгоор)
     fig_map.add_trace(go.Scattergeo(
         lat=map_df["lat"],
         lon=map_df["lon"],
@@ -311,7 +637,6 @@ def render_accident_dashboard():
     with map_col2:
         st.plotly_chart(fig_map, use_container_width=True)
 
-    # Бүс нутгийн дэлгэрэнгүй эрэмбэлэлт ба хүснэгт
     filtered_reg = reg_df.copy()
     if area_filter == "Зөвхөн 21 аймаг":
         filtered_reg = filtered_reg[filtered_reg["Төрөл"] == "Аймаг"]
@@ -438,3 +763,8 @@ def render_accident_dashboard():
             )
             fig_hr.update_layout(height=360, margin=dict(l=10, r=10, t=40, b=10))
             st.plotly_chart(fig_hr, use_container_width=True)
+
+    st.divider()
+
+    # 4. Дашбоурдын AI Чатбот ба Автомат эрсдэлийн үнэлгээ, хийх ажлын чиглэл
+    _render_ai_assistant_section(reg_df, summary_rows, categories, period_label)

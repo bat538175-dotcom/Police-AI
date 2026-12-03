@@ -1,4 +1,8 @@
 streamlit
+pandas
+openpyxl
+plotly
+streamlit
 python-docx
 openpyxl
 SpeechRecognition

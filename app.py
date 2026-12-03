@@ -44,6 +44,8 @@ if "failed_pin_attempts" not in st.session_state:
     st.session_state.failed_pin_attempts = 0
 if "lockout_until" not in st.session_state:
     st.session_state.lockout_until = 0.0
+if "last_voice_law_query" not in st.session_state:
+    st.session_state.last_voice_law_query = ""
 
 
 def get_configured_doc_pin():
@@ -193,8 +195,9 @@ st.markdown("""
     }
     .menu-card-desc {
         font-size: 0.98rem;
-        color: #cbd5e1;
+        color: #facc15;
         line-height: 1.5;
+        font-weight: 500;
     }
     .stTextInput input {
         background-color: rgba(27, 38, 59, 0.92) !important;
@@ -356,6 +359,17 @@ def highlight_terms(text, terms):
     return safe_text
 
 
+def transcribe_mongolian_audio(audio_bytes_io, temp_filename="temp_voice_law.wav"):
+    audio_path = os.path.join(BASE_DIR, temp_filename)
+    with open(audio_path, "wb") as f:
+        f.write(audio_bytes_io.getbuffer())
+
+    recognizer = sr.Recognizer()
+    with sr.AudioFile(audio_path) as source:
+        audio_content = recognizer.record(source)
+        return recognizer.recognize_google(audio_content, language="mn-MN")
+
+
 def render_official_docs_gate():
     st.markdown("### 🔐 Албан бичиг — Нууц кодоор нэвтрэх")
     st.info("Албан бичгийн архив болон баримтын санд хандахын тулд эрх бүхий нууц кодоо оруулна уу.")
@@ -420,41 +434,38 @@ def render_law_search_ui(doc_path):
         st.markdown("##### 🎤 Дуу хоолойгоор ярьж хайх")
         audio_data = st.audio_input("Микрофон дээр дарж ярина уу", key="law_audio_input")
 
-    active_query = ""
-    if text_query:
-        active_query = text_query
-    elif audio_data is not None:
+    voice_query = ""
+    if audio_data is not None:
         st.audio(audio_data)
-        audio_path = os.path.join(BASE_DIR, "temp_voice_law.wav")
-        with open(audio_path, "wb") as f:
-            f.write(audio_data.getbuffer())
-
-        recognizer = sr.Recognizer()
         try:
-            with sr.AudioFile(audio_path) as source:
-                audio_content = recognizer.record(source)
-                transcribed_text = recognizer.recognize_google(audio_content, language="mn-MN")
-                active_query = transcribed_text
-                st.success(f"🗣️ **Таны хэлсэн нь:** '{transcribed_text}'")
+            transcribed_text = transcribe_mongolian_audio(audio_data, "temp_voice_law.wav")
+            st.session_state.last_voice_law_query = transcribed_text
+            voice_query = transcribed_text
+            st.success(f"🗣️ **Таны хэлсэн нь:** '{transcribed_text}'")
         except sr.UnknownValueError:
             st.warning("⚠️ Дуу хоолой тодорхой бус байна. Дахин тодорхой ярьж үзнэ үү.")
         except sr.RequestError:
             st.warning("⚠️ Дуу таних үйлчилгээтэй холбогдоход алдаа гарлаа.")
         except Exception as e:
             st.warning(f"⚠️ Алдаа гарлаа: {e}")
+    elif st.session_state.last_voice_law_query and not text_query:
+        voice_query = st.session_state.last_voice_law_query
+
+    active_query = (text_query or voice_query or "").strip()
 
     if active_query:
         st.markdown("---")
         st.markdown(f"### 📊 '{active_query}' хайлтын илэрцүүд:")
 
-        query_words = active_query.strip().lower().split()
+        query_words = [w for w in active_query.lower().split() if len(w) > 0]
         matched_results = [p for p in paragraphs if any(word in p.lower() for word in query_words if len(word) > 1)]
 
         if not matched_results:
-            matched_results = [p for p in paragraphs if active_query.strip().lower() in p.lower()]
+            matched_results = [p for p in paragraphs if active_query.lower() in p.lower()]
 
         if matched_results:
-            for idx, res in enumerate(matched_results[:12], 1):
+            st.caption(f"Нийт `{len(matched_results)}` заалт/мөр олдлоо (эхний `{min(len(matched_results), 20)}` илэрцийг харуулж байна).")
+            for idx, res in enumerate(matched_results[:20], 1):
                 highlighted = highlight_terms(res, query_words)
                 st.markdown(f"""
                     <div class="result-card">
@@ -672,7 +683,7 @@ if st.session_state.section == "home":
         st.markdown("""
             <div class="menu-card">
                 <div class="menu-card-title">⚖️ Хууль эрх зүй</div>
-                <div class="menu-card-desc">
+                <div class="menu-card-desc" style="color: #facc15;">
                     Хуулийн нэрсээс сонгон заалт, түлхүүр үг болон дуу хоолойгоор хайх цонх.
                 </div>
             </div>
@@ -685,7 +696,7 @@ if st.session_state.section == "home":
         st.markdown("""
             <div class="menu-card">
                 <div class="menu-card-title">📄 Албан бичиг (Нууц кодтой)</div>
-                <div class="menu-card-desc">
+                <div class="menu-card-desc" style="color: #facc15;">
                     Нууц кодоор нэвтэрч Word, PDF, зураг оруулан архив үүсгэх болон хадгалсан нэрээр хайх цонх.
                 </div>
             </div>
@@ -698,7 +709,7 @@ if st.session_state.section == "home":
         st.markdown("""
             <div class="menu-card">
                 <div class="menu-card-title">🚦 Зам тээврийн осол (Дашбоурд)</div>
-                <div class="menu-card-desc">
+                <div class="menu-card-desc" style="color: #facc15;">
                     21 аймаг ба Улаанбаатарын осол, нас баралт, гэмтэл, шалтгаан, хэлбэр, гараг, цагийн график.
                 </div>
             </div>
@@ -711,6 +722,7 @@ elif st.session_state.section == "law":
     if st.button("⬅️ Үндсэн нүүр рүү буцах"):
         st.session_state.section = "home"
         st.session_state.selected_law_file = None
+        st.session_state.last_voice_law_query = ""
         st.rerun()
 
     st.markdown("### ⚖️ Хууль эрх зүй — Хуулийн жагсаалт")

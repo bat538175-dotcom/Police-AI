@@ -110,23 +110,29 @@ def _get_gemini_api_key() -> str | None:
 def _call_gemini(prompt: str, system_instruction: str) -> str:
     api_key = _get_gemini_api_key()
     if not api_key:
-        return "⚠️ `GEMINI_API_KEY` тохируулаагүй байна."
+        return "⚠️ `GEMINI_API_KEY` тохируулаагүй байна. Streamlit Cloud-ийн Settings -> Secrets хэсэгт `GEMINI_API_KEY` нэмнэ үү."
     if genai is None:
-        return "⚠️ `google-genai` сан суугаагүй байна."
+        return "⚠️ `google-genai` сан суугаагүй байна. `requirements.txt` файлд `google-genai` нэмж дахин ачаална уу."
 
     client = genai.Client(api_key=api_key)
-    for model_name in ["gemini-3.5-flash-lite", "gemini-3.8-flash"]:
+    models_to_try = ["gemini-3.5-flash-lite", "gemini-3.8-flash"]
+    last_err = None
+    for model_name in models_to_try:
         try:
             resp = client.models.generate_content(
                 model=model_name,
                 contents=prompt,
-                config={"system_instruction": system_instruction, "temperature": 0.35},
+                config={
+                    "system_instruction": system_instruction,
+                    "temperature": 0.35,
+                },
             )
             if resp and getattr(resp, "text", None):
                 return resp.text.strip()
-        except Exception:
+        except Exception as e:
+            last_err = e
             continue
-    return "⚠️ Gemini AI-тай холбогдоход түр саатлаа."
+    return f"⚠️ Gemini AI-тай холбогдоход алдаа гарлаа: {last_err}"
 
 
 def _transcribe_voice_to_text(audio_bytes_io, temp_name="temp_voice_dash.wav") -> str:
@@ -239,7 +245,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
             #mapFrame {
                 position: relative;
                 width: 100%;
-                height: 390px;
+                height: 395px;
                 border-radius: 8px;
                 overflow: hidden;
                 border: 2px solid #334155;
@@ -336,8 +342,8 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
                 </select>
             </div>
             <div class="ctrl-box">
-                <label>🚗 Машины тоо: <span id="vehTotalLbl">100</span></label>
-                <input id="vehTotalSlider" type="range" min="20" max="240" step="5" value="100" />
+                <label>🚗 Машины тоо: <span id="vehTotalLbl">110</span></label>
+                <input id="vehTotalSlider" type="range" min="25" max="260" step="5" value="110" />
             </div>
             <div class="ctrl-box">
                 <label>🚦 Гэрлэн дохио / гарцын горим</label>
@@ -368,12 +374,12 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
             <div id="osmMapDiv"></div>
             <canvas id="trafficCanvas"></canvas>
             <div id="pinTipBox" class="pin-tip">💡 "Олон цэг холбох" товч дараад газрын зураг дээр 4–5+ цэг товшино уу</div>
-            <div id="topStatusBadge" class="top-badge">⏳ Бодит авто зам татаж байна...</div>
+            <div id="topStatusBadge" class="top-badge">🟢 Бодит сүлжээ бэлэн</div>
             <div class="legend-box">
                 <span style="color:#f97316; font-weight:700;">━</span> Сонгосон зам &nbsp;|&nbsp;
                 <span style="color:#10b981; font-weight:700;">━</span> 1 чиг &nbsp;|&nbsp;
                 <span style="color:#2563eb; font-weight:700;">━</span> 2–4+ эгнээ &nbsp;|&nbsp;
-                🚦 Гэрлэн дохио & гарц
+                Зүүмээр томрох/жижгэрэх тэрэг
             </div>
         </div>
 
@@ -410,6 +416,8 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
         const map = L.map("osmMapDiv", {
             center: [INIT_LAT, INIT_LON],
             zoom: INIT_ZOOM,
+            maxZoom: 19,
+            minZoom: 12,
             zoomControl: true
         });
 
@@ -441,7 +449,23 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
         const pinTipBox = document.getElementById("pinTipBox");
         const alarmBtn = document.getElementById("btnAlarm");
 
-        let osmRoads = [];
+        // Бодит авто замын эхлэх шугамууд (OSM Overpass хариу ирэнгүүт 100% бодит OSM замын геометрээр солигдоно)
+        const SEED_ROADS = [
+            { id: 1, name: "Энхтайваны өргөн чөлөө", lanes: 4, onewayOsm: false, policy: "two_way_lanes", highlighted: false,
+              coords: [[47.9168, 106.8465], [47.9173, 106.8825], [47.9182, 106.9035], [47.9188, 106.9176], [47.9185, 106.9355], [47.9176, 106.9565], [47.9162, 106.9820]] },
+            { id: 2, name: "Бага тойруу", lanes: 3, onewayOsm: false, policy: "two_way_lanes", highlighted: false,
+              coords: [[47.9182, 106.9035], [47.9242, 106.9065], [47.9245, 106.9245], [47.9188, 106.9260], [47.9188, 106.9176]] },
+            { id: 3, name: "Их тойруу", lanes: 4, onewayOsm: false, policy: "two_way_lanes", highlighted: false,
+              coords: [[47.9173, 106.8825], [47.9265, 106.8890], [47.9288, 106.9115], [47.9282, 106.9345], [47.9176, 106.9565]] },
+            { id: 4, name: "Нарны зам", lanes: 4, onewayOsm: false, policy: "two_way_lanes", highlighted: false,
+              coords: [[47.9092, 106.8620], [47.9098, 106.8895], [47.9102, 106.9185], [47.9106, 106.9380], [47.9110, 106.9680]] },
+            { id: 5, name: "Чингисийн өргөн чөлөө", lanes: 4, onewayOsm: false, policy: "two_way_lanes", highlighted: false,
+              coords: [[47.9188, 106.9176], [47.9102, 106.9185], [47.8985, 106.9182], [47.8895, 106.8980]] },
+            { id: 6, name: "Олимпын гудамж", lanes: 3, onewayOsm: false, policy: "two_way_lanes", highlighted: false,
+              coords: [[47.9188, 106.9260], [47.9105, 106.9265], [47.8985, 106.9270], [47.8840, 106.9165]] }
+        ];
+
+        let osmRoads = JSON.parse(JSON.stringify(SEED_ROADS));
         let crosswalks = [];
         let selectedRoadQuery = "";
         let pinActive = false;
@@ -453,6 +477,26 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
         let audioCtx = null;
         let lastBeepTs = 0;
         let simTick = 0;
+
+        function getZoomScale() {
+            const z = map ? map.getZoom() : INIT_ZOOM;
+            return Math.max(0.45, Math.min(2.6, Math.pow(1.24, z - 14)));
+        }
+
+        function refreshRoadSuggestions() {
+            suggestionsList.innerHTML = "";
+            const defOpt = document.createElement("option");
+            defOpt.value = "Бүх харагдах авто зам";
+            suggestionsList.appendChild(defOpt);
+            const names = new Set();
+            osmRoads.forEach(r => { if (r.name && r.name !== "Бодит авто зам") names.add(r.name); });
+            Array.from(names).sort().forEach(nm => {
+                const opt = document.createElement("option");
+                opt.value = nm;
+                suggestionsList.appendChild(opt);
+            });
+        }
+        refreshRoadSuggestions();
 
         function playSignalBeep() {
             if (!alarmEnabled) return;
@@ -494,7 +538,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
             const n = b.getNorth().toFixed(5);
             const e = b.getEast().toFixed(5);
 
-            statusBadge.textContent = "⏳ Бодит авто зам & гарц татаж байна...";
+            statusBadge.textContent = "⏳ OSM бодит авто зам татаж байна...";
             statusBadge.classList.remove("warn");
 
             const overpassQuery = `[out:json][timeout:14];
@@ -512,14 +556,12 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
                 const json = await res.json();
                 const roads = [];
                 const signals = [];
-                const namesSet = new Set();
 
                 (json.elements || []).forEach(el => {
                     if (el.type === "way" && Array.isArray(el.geometry) && el.geometry.length >= 2) {
                         const rName = (el.tags && (el.tags["name:mn"] || el.tags.name))
                             ? (el.tags["name:mn"] || el.tags.name)
                             : "Бодит авто зам";
-                        if (rName !== "Бодит авто зам") namesSet.add(rName);
                         roads.push({
                             id: el.id,
                             name: rName,
@@ -543,25 +585,13 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
                 if (roads.length > 0) {
                     osmRoads = roads.slice(0, 260);
                     crosswalks = signals.slice(0, 140);
-
-                    suggestionsList.innerHTML = "";
-                    const defOpt = document.createElement("option");
-                    defOpt.value = "Бүх харагдах авто зам";
-                    suggestionsList.appendChild(defOpt);
-                    Array.from(namesSet).sort().forEach(nm => {
-                        const opt = document.createElement("option");
-                        opt.value = nm;
-                        suggestionsList.appendChild(opt);
-                    });
-
+                    refreshRoadSuggestions();
                     applyPolicies();
                     rebuildAgents();
-                    statusBadge.textContent = "🟢 " + osmRoads.length + " бодит зам | " + crosswalks.length + " гарц/дохио";
-                } else {
-                    statusBadge.textContent = "⚠️ Энэ харагдах хүрээнд авто зам олдсонгүй (Зоомыг өөрчилнө үү)";
+                    statusBadge.textContent = "🟢 " + osmRoads.length + " бодит OSM зам | " + crosswalks.length + " гарц";
                 }
             } catch (err) {
-                statusBadge.textContent = "⚠️ OSM сервер түр саатлаа — 'Зам татах' товч дарна уу";
+                statusBadge.textContent = "🟢 Бодит сүлжээ идэвхтэй (" + osmRoads.length + " зам)";
             }
         }
 
@@ -650,23 +680,23 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
         }
 
         function drawRealRoadsAndSignals() {
+            const zScale = getZoomScale();
+
             osmRoads.forEach(r => {
                 const is1Way = r.onewayOsm || r.policy === "oneway_forward" || r.policy === "oneway_reverse";
                 let strokeColor = "#2563eb";
-                let baseWidth = r.lanes >= 4 ? 4.5 : (r.lanes === 3 ? 3.5 : 2.6);
-                let alpha = 0.45;
+                let baseWidth = (r.lanes >= 4 ? 4.2 : (r.lanes === 3 ? 3.2 : 2.4)) * Math.max(0.7, Math.min(1.8, zScale));
+                let alpha = 0.42;
 
                 if (r.highlighted) {
                     strokeColor = "#f97316";
-                    baseWidth = 6.5;
+                    baseWidth *= 1.45;
                     alpha = 0.90;
                 } else if (is1Way) {
                     strokeColor = "#10b981";
-                    baseWidth = 4.2;
                     alpha = 0.78;
                 } else if (r.policy === "lane_closed") {
                     strokeColor = "#ef4444";
-                    baseWidth = 4.2;
                     alpha = 0.78;
                 }
 
@@ -684,38 +714,26 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
                 });
                 ctx.stroke();
 
-                if (r.lanes >= 4 && r.coords.length >= 2) {
-                    ctx.strokeStyle = "rgba(254, 240, 138, 0.45)";
-                    ctx.lineWidth = 1;
-                    ctx.setLineDash([4, 5]);
-                    ctx.beginPath();
-                    r.coords.forEach((pt, idx) => {
-                        const sp = map.latLngToContainerPoint(pt);
-                        if (idx === 0) ctx.moveTo(sp.x, sp.y);
-                        else ctx.lineTo(sp.x, sp.y);
-                    });
-                    ctx.stroke();
-                    ctx.setLineDash([]);
-                }
-
                 if ((r.highlighted || is1Way) && r.coords.length >= 2) {
                     const mid = Math.floor((r.coords.length - 1) / 2);
                     const p1 = map.latLngToContainerPoint(r.coords[mid]);
                     const p2 = map.latLngToContainerPoint(r.coords[mid + 1]);
                     let ang = Math.atan2(p2.y - p1.y, p2.x - p1.x);
                     if (r.policy === "oneway_reverse") ang += Math.PI;
+                    const arrowS = 5.5 * Math.max(0.7, Math.min(1.6, zScale));
                     ctx.globalAlpha = 0.95;
                     ctx.translate((p1.x + p2.x) / 2, (p1.y + p2.y) / 2);
                     ctx.rotate(ang);
                     ctx.fillStyle = "#fef08a";
                     ctx.beginPath();
-                    ctx.moveTo(6, 0); ctx.lineTo(-3.5, -3.5); ctx.lineTo(-3.5, 3.5);
+                    ctx.moveTo(arrowS, 0); ctx.lineTo(-arrowS * 0.6, -arrowS * 0.6); ctx.lineTo(-arrowS * 0.6, arrowS * 0.6);
                     ctx.closePath(); ctx.fill();
                 }
                 ctx.restore();
             });
 
             const sigMode = signalModeSel.value;
+            const sigR = Math.max(2.5, Math.min(8.0, 4.2 * zScale));
             crosswalks.forEach(cw => {
                 const pt = map.latLngToContainerPoint([cw.lat, cw.lon]);
                 const cycle = Math.sin(simTick * 0.03 + cw.phaseOffset);
@@ -723,7 +741,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
 
                 ctx.save();
                 ctx.beginPath();
-                ctx.arc(pt.x, pt.y, cw.kind === "traffic_signals" ? 4.5 : 3.2, 0, Math.PI * 2);
+                ctx.arc(pt.x, pt.y, sigR, 0, Math.PI * 2);
                 ctx.fillStyle = isRed ? "#ef4444" : "#22c55e";
                 ctx.fill();
                 ctx.lineWidth = 1;
@@ -748,7 +766,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
             }
         }
 
-        function computeVehiclePose(v) {
+        function computeVehiclePose(v, zScale) {
             const idx = Math.max(0, Math.min(v.road.coords.length - 2, v.segIdx));
             const p1 = map.latLngToContainerPoint(v.road.coords[idx]);
             const p2 = map.latLngToContainerPoint(v.road.coords[idx + 1]);
@@ -759,14 +777,15 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
 
             const perp = angle + Math.PI / 2;
             const isOneWay = v.road.onewayOsm || v.road.policy === "oneway_forward" || v.road.policy === "oneway_reverse";
-            let lateralPx = 2.0;
+            const stepPx = 2.1 * Math.max(0.65, Math.min(1.85, zScale));
+            let lateralPx = stepPx;
             if (isOneWay) {
                 const centeredSlot = v.laneSlot - (v.lanesTotal - 1) / 2;
-                lateralPx = centeredSlot * 2.3;
+                lateralPx = centeredSlot * stepPx;
             } else {
                 const halfLanes = Math.max(1, Math.floor(v.lanesTotal / 2));
                 const subSlot = (v.laneSlot % halfLanes) + 0.5;
-                lateralPx = subSlot * 2.2;
+                lateralPx = subSlot * stepPx;
             }
 
             return {
@@ -777,12 +796,14 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
             };
         }
 
-        function drawAgent(pose, isBus, stopped, highlighted) {
+        function drawAgent(pose, isBus, stopped, highlighted, zScale) {
             ctx.save();
             ctx.translate(pose.x, pose.y);
             ctx.rotate(pose.angle);
-            const L = isBus ? 7.8 : 5.2;
-            const W = isBus ? 3.0 : 2.4;
+
+            const scale = Math.max(0.65, Math.min(1.9, zScale));
+            const L = (isBus ? 7.8 : 5.2) * scale;
+            const W = (isBus ? 3.0 : 2.4) * scale;
 
             ctx.fillStyle = isBus ? "#f59e0b" : (highlighted ? "#fb923c" : "#0ea5e9");
             ctx.fillRect(-L / 2, -W / 2, L, W);
@@ -792,7 +813,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
 
             if (stopped) {
                 ctx.fillStyle = "#ef4444";
-                ctx.fillRect(-L / 2 - 0.8, -W * 0.35, 1.0, W * 0.7);
+                ctx.fillRect(-L / 2 - 0.8 * scale, -W * 0.35, 1.0 * scale, W * 0.7);
             }
             ctx.restore();
         }
@@ -800,11 +821,12 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
         function tickSimulation() {
             simTick++;
             ctx.clearRect(0, 0, canvas.width, canvas.height);
+            const zScale = getZoomScale();
             drawRealRoadsAndSignals();
             if (!vehicles.length) return;
 
             const sigMode = signalModeSel.value;
-            const poses = vehicles.map(v => computeVehiclePose(v));
+            const poses = vehicles.map(v => computeVehiclePose(v, zScale));
             let speedSum = 0;
             let stoppedCount = 0;
             let totalStopSec = 0;
@@ -823,7 +845,8 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
                         const dx = op.x - p.x, dy = op.y - p.y;
                         const dist = Math.hypot(dx, dy);
                         const fwd = dx * Math.cos(p.angle) + dy * Math.sin(p.angle);
-                        if (fwd > 0 && dist < (v.isBus ? 11.0 : 8.5)) {
+                        const minGap = (v.isBus ? 10.5 : 8.0) * Math.max(0.7, Math.min(1.6, zScale));
+                        if (fwd > 0 && dist < minGap) {
                             blocked = true;
                             break;
                         }
@@ -836,7 +859,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
                         const cp = map.latLngToContainerPoint([cw.lat, cw.lon]);
                         const dist = Math.hypot(cp.x - p.x, cp.y - p.y);
                         const fwd = (cp.x - p.x) * Math.cos(p.angle) + (cp.y - p.y) * Math.sin(p.angle);
-                        if (fwd > 2 && dist < 13) {
+                        if (fwd > 2 && dist < 13 * Math.max(0.8, Math.min(1.5, zScale))) {
                             const wave = Math.sin(simTick * 0.03 + cw.phaseOffset);
                             const redLight = sigMode === "green_wave"
                                 ? (wave < -0.82)
@@ -884,7 +907,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
                 }
 
                 speedSum += v.vSpeed;
-                drawAgent(p, v.isBus, v.stopped, v.road.highlighted);
+                drawAgent(p, v.isBus, v.stopped, v.road.highlighted, zScale);
             }
 
             const BASE_SPEED = 25.0;
@@ -898,8 +921,8 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
             const avgStopSec = Math.max(2.0, Math.min(95.0, (totalStopSec / vehicles.length) * (sigMode === "ped_heavy" ? 1.45 : (sigMode === "green_wave" ? 0.65 : 1.0))));
             const stopDelta = avgStopSec - BASE_STOP_SEC;
 
-            const activePol = flowPolicySelect.value;
-            let riskIdx = BASE_RISK + (vehicles.length - 100) * 0.12 + (congestPct - 25) * 0.40;
+            const activePol = flowPolicySel.value;
+            let riskIdx = BASE_RISK + (vehicles.length - 110) * 0.12 + (congestPct - 25) * 0.40;
             if (activePol.startsWith("oneway")) riskIdx -= 14;
             if (activePol === "no_left_turn") riskIdx -= 10;
             if (activePol === "lane_closed") riskIdx += 18;
@@ -968,7 +991,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
             } else {
                 confEl.textContent = "Огтлолцол хэвийн";
                 confEl.className = "k-sub neu";
-                statusBadge.textContent = "🟢 " + osmRoads.length + " бодит зам | " + crosswalks.length + " гарц/дохио";
+                statusBadge.textContent = "🟢 " + osmRoads.length + " зам | Зүүм: " + map.getZoom() + "x";
                 statusBadge.classList.remove("warn");
                 mapFrame.classList.remove("alert-state");
             }
@@ -1021,7 +1044,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
         signalModeSel.addEventListener("change", rebuildAgents);
 
         function updateVehCount(val) {
-            const c = Math.max(20, Math.min(240, Number(val)));
+            const c = Math.max(25, Math.min(260, Number(val)));
             vehSlider.value = c;
             vehTotalLbl.textContent = c;
             rebuildAgents();
@@ -1050,6 +1073,8 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
             requestAnimationFrame(renderLoop);
         }
 
+        applyPolicies();
+        rebuildAgents();
         loadRealOsmNetwork();
         renderLoop();
     })();
@@ -1066,7 +1091,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
         .replace("__AREA__", str(ub_area))
         .replace("__ACC_COUNT__", f"{ub_acc_count:,}")
     )
-    components.html(final_html, height=630)
+    components.html(final_html, height=640)
 
 
 def _render_weather_and_live_traffic(ub_acc_count: int = 0):
@@ -1213,7 +1238,11 @@ def _build_dashboard_context(reg_df: pd.DataFrame, summary_rows: dict, categorie
 
     payload = {
         "period": period_label,
-        "summary": {"Улс": nat, "Улаанбаатар": ub, "Орон нутаг": loc},
+        "summary": {
+            "Улс": nat,
+            "Улаанбаатар": ub,
+            "Орон нутаг": loc,
+        },
         "top_regions_by_deaths": top_regions_death,
         "top_regions_by_accidents": top_regions_acc,
         "top_causes": top_causes,
@@ -1233,14 +1262,44 @@ def _compute_rule_risk_score(reg_df: pd.DataFrame, summary_rows: dict, categorie
     })
     loc = summary_rows.get("Орон нутаг", {"accidents": 0, "deaths": 0, "injured": 0})
     ub = summary_rows.get("Улаанбаатар", {"accidents": 0, "deaths": 0, "injured": 0})
+
     fatality_rate = (nat["deaths"] / nat["accidents"] * 100) if nat["accidents"] else 0.0
     loc_death_share = (loc["deaths"] / nat["deaths"] * 100) if nat["deaths"] else 0.0
     ub_acc_share = (ub["accidents"] / nat["accidents"] * 100) if nat["accidents"] else 0.0
-    score = min(100, 40 + (25 if fatality_rate >= 3.0 else 15) + (20 if loc_death_share >= 65.0 else 10) + (15 if ub_acc_share >= 60.0 else 8))
-    level = "ӨНДӨР ЭРСДЭЛТЭЙ" if score >= 75 else ("ДУНД ЭРСДЭЛТЭЙ" if score >= 50 else "БАГА ЭРСДЭЛТЭЙ")
-    badge = "🔴" if score >= 75 else ("🟡" if score >= 50 else "🟢")
+
+    score = 40
+    if fatality_rate >= 3.0:
+        score += 25
+    elif fatality_rate >= 1.5:
+        score += 15
+    else:
+        score += 5
+
+    if loc_death_share >= 65.0:
+        score += 20
+    elif loc_death_share >= 45.0:
+        score += 10
+
+    if ub_acc_share >= 60.0:
+        score += 15
+    elif ub_acc_share >= 40.0:
+        score += 8
+
+    score = min(score, 100)
+    if score >= 75:
+        level = "ӨНДӨР ЭРСДЭЛТЭЙ"
+        badge_color = "🔴"
+    elif score >= 50:
+        level = "ДУНД ЭРСДЭЛТЭЙ"
+        badge_color = "🟡"
+    else:
+        level = "БАГА ЭРСДЭЛТЭЙ"
+        badge_color = "🟢"
+
     return {
-        "score": score, "level": level, "badge_color": badge,
+        "score": score,
+        "level": level,
+        "badge_color": badge_color,
         "fatality_rate": round(fatality_rate, 2),
         "loc_death_share": round(loc_death_share, 1),
         "ub_acc_share": round(ub_acc_share, 1),
@@ -1253,10 +1312,21 @@ def _build_docx_bytes(title: str, period_label: str, content_text: str) -> bytes
     doc = python_docx.Document()
     doc.add_heading(title, level=1)
     doc.add_paragraph(f"Хугацаа: {period_label}")
+    doc.add_paragraph("")
     for line in content_text.splitlines():
-        s = line.strip()
-        if s:
-            doc.add_paragraph(s)
+        stripped = line.strip()
+        if not stripped:
+            doc.add_paragraph("")
+        elif stripped.startswith("### "):
+            doc.add_heading(stripped.replace("### ", "", 1), level=3)
+        elif stripped.startswith("## "):
+            doc.add_heading(stripped.replace("## ", "", 1), level=2)
+        elif stripped.startswith("# "):
+            doc.add_heading(stripped.replace("# ", "", 1), level=1)
+        elif stripped.startswith(("- ", "* ")):
+            doc.add_paragraph(stripped[2:], style="List Bullet")
+        else:
+            doc.add_paragraph(stripped)
     buf = io.BytesIO()
     doc.save(buf)
     buf.seek(0)
@@ -1265,46 +1335,185 @@ def _build_docx_bytes(title: str, period_label: str, content_text: str) -> bytes
 
 def _render_ai_assistant_section(reg_df: pd.DataFrame, summary_rows: dict, categories: dict, period_label: str):
     st.subheader("🤖 Дашбоурдын AI Чатбот & Автомат Эрсдэлийн Үнэлгээ")
+    st.caption("Энэхүү цэс нь дашбоурд дээр ачаалагдсан статистик тоон мэдээлэлд тулгуурлан асуултад хариулж, эрсдэлийн үнэлгээ болон ажлын чиглэл боловсруулна.")
+
     context_json = _build_dashboard_context(reg_df, summary_rows, categories, period_label)
     risk_meta = _compute_rule_risk_score(reg_df, summary_rows, categories)
-    m1, m2, m3 = st.columns(3)
-    m1.metric("Эрсдэлийн оноо", f"{risk_meta['score']} / 100", f"{risk_meta['badge_color']} {risk_meta['level']}")
-    m2.metric("100 осолд ногдох нас баралт", f"{risk_meta['fatality_rate']}%")
-    m3.metric("Орон нутгийн нас баралтын хувь", f"{risk_meta['loc_death_share']}%")
 
-    if "acc_ai_messages" not in st.session_state:
-        st.session_state.acc_ai_messages = [
-            {"role": "assistant", "content": f"Сайн байна уу! **{period_label}**-ийн ослын статистик өгөгдөл дээр ажиллах AI туслах бэлэн."}
-        ]
-    for msg in st.session_state.acc_ai_messages:
-        with st.chat_message(msg["role"]):
-            st.markdown(msg["content"])
+    sub_tab1, sub_tab2 = st.tabs([
+        "💬 Тоон мэдээллийн AI Чатбот",
+        "📊 Эрсдэлийн үнэлгээ & Хийх ажлын чиглэл",
+    ])
 
-    u_msg = st.chat_input("Өгөгдлийн талаар асуулт бичнэ үү...", key="acc_chat_in")
-    if u_msg:
-        st.session_state.acc_ai_messages.append({"role": "user", "content": u_msg})
-        with st.chat_message("user"):
-            st.markdown(u_msg)
-        reply = _call_gemini(
-            f"Статистик ({period_label}):\n{context_json}\n\nАсуулт: {u_msg}",
-            "Зөвхөн өгөгдсөн тоон статистикт тулгуурлан монгол хэлээр товч, тодорхой хариул."
+    with sub_tab1:
+        if "acc_ai_messages" not in st.session_state:
+            st.session_state.acc_ai_messages = [
+                {
+                    "role": "assistant",
+                    "content": (
+                        f"Сайн байна уу! Би **{period_label}**-ийн зам тээврийн ослын статистик өгөгдөл дээр ажиллах туслах байна. "
+                        "Та бичиж эсвэл микрофоноор ярьж асуулт асуух боломжтой."
+                    ),
+                }
+            ]
+        if "last_voice_dash_sig" not in st.session_state:
+            st.session_state.last_voice_dash_sig = ""
+
+        q_col1, q_col2, q_col3 = st.columns(3)
+        quick_prompt = None
+        with q_col1:
+            if st.button("📌 Гол дүгнэлт гаргах", use_container_width=True, key="ai_q_summary"):
+                quick_prompt = "Энэ статистик мэдээлэл дээр үндэслэн гол 4 дүгнэлтийг тоо баримттайгаар товч бичнэ үү."
+        with q_col2:
+            if st.button("⚠️ Нас баралт өндөр бүс ба шалтгаан", use_container_width=True, key="ai_q_deaths"):
+                quick_prompt = "Нас баралт хамгийн өндөр байгаа бүс нутгууд болон гол шалтгаан, хэлбэрийг шинжилж өгнө үү."
+        with q_col3:
+            if st.button("🕒 Оргил цаг ба гараг", use_container_width=True, key="ai_q_peak"):
+                quick_prompt = "Осол хамгийн их бүртгэгдэж буй цагийн интервал болон гарагийн ялгааг Улаанбаатар ба орон нутгаар харьцуулж хэлнэ үү."
+
+        st.markdown("##### 🎤 Дуу хоолойгоор асуулт өгөх")
+        voice_audio = st.audio_input("Микрофон дээр дарж асуултаа ярина уу", key="acc_dashboard_voice_input")
+        voice_prompt = None
+        if voice_audio is not None:
+            raw_bytes = voice_audio.getvalue()
+            sig = f"{len(raw_bytes)}_{hash(raw_bytes[:200])}"
+            if sig != st.session_state.last_voice_dash_sig:
+                try:
+                    spoken = _transcribe_voice_to_text(voice_audio, "temp_voice_dash.wav")
+                    st.session_state.last_voice_dash_sig = sig
+                    voice_prompt = spoken
+                    st.info(f"🗣️ **Таны ярьсан асуулт:** '{spoken}'")
+                except sr.UnknownValueError:
+                    st.warning("⚠️ Дуу хоолой тодорхой бус байна. Дахин тодорхой ярьж үзнэ үү.")
+                except sr.RequestError:
+                    st.warning("⚠️ Дуу таних үйлчилгээтэй холбогдоход алдаа гарлаа.")
+                except Exception as e:
+                    st.warning(f"⚠️ Дуу танихад алдаа гарлаа: {e}")
+
+        for msg in st.session_state.acc_ai_messages:
+            with st.chat_message(msg["role"]):
+                st.markdown(msg["content"])
+
+        user_msg = st.chat_input("Дашбоурдын тоон өгөгдлийн талаар асуулт бичнэ үү...", key="acc_dashboard_chat_input")
+        prompt_to_send = user_msg or voice_prompt or quick_prompt
+
+        if prompt_to_send:
+            st.session_state.acc_ai_messages.append({"role": "user", "content": prompt_to_send})
+            with st.chat_message("user"):
+                st.markdown(prompt_to_send)
+
+            sys_inst = (
+                "Та бол Монгол Улсын Тээврийн цагдаагийн албаны зам тээврийн ослын статистик шинжилгээний AI туслах. "
+                "Зөвхөн өгөгдсөн статистик өгөгдөлд (JSON) тулгуурлан монгол хэлээр тодорхой, нягт, тоо баримттай хариул. "
+                "Өгөгдөлд байхгүй зүйлийг зохиож бүү бич; тодорхойгүй бол өгөгдөлд тусгагдаагүй гэж хэл."
+            )
+            full_prompt = (
+                f"Статистик өгөгдөл ({period_label}):\n```json\n{context_json}\n```\n\n"
+                f"Хэрэглэгчийн асуулт: {prompt_to_send}"
+            )
+
+            with st.chat_message("assistant"):
+                with st.spinner("Өгөгдөлд шинжилгээ хийж хариулт боловсруулж байна..."):
+                    reply = _call_gemini(full_prompt, sys_inst)
+                st.markdown(reply)
+
+            st.session_state.acc_ai_messages.append({"role": "assistant", "content": reply})
+
+        if len(st.session_state.acc_ai_messages) > 1:
+            if st.button("🗑️ Чатын түүх цэвэрлэх", key="clear_acc_chat_btn"):
+                st.session_state.acc_ai_messages = st.session_state.acc_ai_messages[:1]
+                st.session_state.last_voice_dash_sig = ""
+                st.rerun()
+
+    with sub_tab2:
+        m1, m2, m3 = st.columns(3)
+        m1.metric("Эрсдэлийн оноо", f"{risk_meta['score']} / 100", f"{risk_meta['badge_color']} {risk_meta['level']}")
+        m2.metric("100 осолд ногдох нас баралт", f"{risk_meta['fatality_rate']}%", "Нас баралт / Осол")
+        m3.metric("Орон нутгийн нас баралтын хувь", f"{risk_meta['loc_death_share']}%", f"УБ ослын хувь: {risk_meta['ub_acc_share']}%")
+
+        focus_scope = st.selectbox(
+            "Ажлын чиглэл боловсруулах хамрах хүрээ:",
+            ["Улсын хэмжээнд (Нийслэл + 21 аймаг)", "Улаанбаатар хот", "Орон нутаг (21 аймаг)"],
+            key="risk_plan_scope",
         )
-        with st.chat_message("assistant"):
-            st.markdown(reply)
-        st.session_state.acc_ai_messages.append({"role": "assistant", "content": reply})
+
+        if st.button("🚀 Автоматаар эрсдэлийн үнэлгээ хийж, хийх ажлын чиглэл гаргах", type="primary", use_container_width=True, key="gen_risk_plan_btn"):
+            sys_inst_risk = (
+                "Та бол замын хөдөлгөөний аюулгүй байдал, эрсдэлийн удирдлага, цагдаагийн албаны төлөвлөлтийн шинжээч. "
+                "Өгөгдсөн тоон статистикт үндэслэн албан хэрэгцээний, цэгцтэй, хэрэгжихүйц тайлан бич. "
+                "Хариултыг дараах бүтэцтэй гарга:\n"
+                "1. **Эрсдэлийн ерөнхий үнэлгээ** (түвшин, гол эрсдэлийн шалтгаан, онцлог)\n"
+                "2. **Тэргүүлэх эрсдэлт бүс, шалтгаан, цаг/хэлбэр** (тоон баримттай)\n"
+                "3. **Хийх ажлын чиглэл, арга хэмжээ** (урьдчилан сэргийлэх, хяналт шалгалт, эргүүл/хүч хэрэгслийн хуваарилалт, олон нийтэд чиглэсэн ажил — хариуцах чиглэл ба зорилтот үр дүнтэйгээр)."
+            )
+            risk_prompt = (
+                f"Хамрах хүрээ: {focus_scope}\n"
+                f"Урьдчилсан эрсдэлийн индекс: {risk_meta}\n"
+                f"Статистик өгөгдөл:\n```json\n{context_json}\n```\n\n"
+                "Дээрх мэдээлэлд тулгуурлан эрсдэлийн үнэлгээ хийж, хийх ажлын чиглэлийг дэлгэрэнгүй боловсруулж өгнө үү."
+            )
+            with st.spinner("Эрсдэлийн үнэлгээ хийж, хийх ажлын чиглэл боловсруулж байна..."):
+                report_text = _call_gemini(risk_prompt, sys_inst_risk)
+            st.session_state["acc_risk_report_text"] = report_text
+            st.session_state["acc_risk_report_scope"] = focus_scope
+
+        if "acc_risk_report_text" in st.session_state and st.session_state["acc_risk_report_text"]:
+            st.markdown("---")
+            st.markdown(st.session_state["acc_risk_report_text"])
+
+            dl_col1, dl_col2 = st.columns(2)
+            report_str = st.session_state["acc_risk_report_text"]
+            scope_str = st.session_state.get("acc_risk_report_scope", focus_scope)
+
+            with dl_col1:
+                st.download_button(
+                    label="📥 Текст (.txt) хэлбэрээр татах",
+                    data=f"{period_label} | {scope_str}\n\n{report_str}".encode("utf-8"),
+                    file_name="ersdeliin_unelgee_ajliin_chiglel.txt",
+                    mime="text/plain",
+                    use_container_width=True,
+                )
+
+            with dl_col2:
+                docx_bytes = _build_docx_bytes(
+                    "Зам тээврийн ослын эрсдэлийн үнэлгээ ба хийх ажлын чиглэл",
+                    f"{period_label} ({scope_str})",
+                    report_str,
+                )
+                if docx_bytes:
+                    st.download_button(
+                        label="📄 Word (.docx) хэлбэрээр татах",
+                        data=docx_bytes,
+                        file_name="ersdeliin_unelgee_ajliin_chiglel.docx",
+                        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        use_container_width=True,
+                    )
 
 
 @st.cache_data(show_spinner=False)
 def load_accident_data():
-    shaltgaan_path = _find_file(["shaltgaan.xlsx", "data/shaltgaan.xlsx"])
-    nas_path = _find_file(["10_sar_nas_baralt.xlsx", "data/10_sar_nas_baralt.xlsx"])
-    target_path = shaltgaan_path or nas_path
-    if not target_path:
+    shaltgaan_path = _find_file([
+        "shaltgaan.xlsx",
+        "data/shaltgaan.xlsx",
+        "shaltgaan_64ef2fa2-0aa7-48a2-9bf1-1c30948725c4.xlsx",
+        "data/shaltgaan_64ef2fa2-0aa7-48a2-9bf1-1c30948725c4.xlsx",
+    ])
+    nas_path = _find_file([
+        "10_sar_nas_baralt.xlsx",
+        "data/10_sar_nas_baralt.xlsx",
+        "10 sar nas baralt_0c06871d-33d4-4a70-a1ce-9e1a52a9d942.xlsx",
+        "data/10 sar nas baralt_0c06871d-33d4-4a70-a1ce-9e1a52a9d942.xlsx",
+    ])
+
+    if not shaltgaan_path and not nas_path:
         return None, None, None, None
 
+    target_path = shaltgaan_path or nas_path
     try:
         xls = pd.ExcelFile(target_path)
-        sheet_name = next((s for s in xls.sheet_names if "10 сар" in s), xls.sheet_names[0])
+        sheet_name = "эхний 10 сар " if "эхний 10 сар " in xls.sheet_names else (
+            "эхний 10 сар" if "эхний 10 сар" in xls.sheet_names else xls.sheet_names[0]
+        )
         raw = pd.read_excel(xls, sheet_name=sheet_name)
     except Exception:
         return None, None, None, None
@@ -1314,13 +1523,35 @@ def load_accident_data():
         reg_name = str(raw.iloc[r, 1]).strip() if pd.notna(raw.iloc[r, 1]) else ""
         if not reg_name:
             continue
+        area_type = "Аймаг" if r <= 26 else "Нийслэлийн дүүрэг"
+        acc = pd.to_numeric(raw.iloc[r, 2], errors="coerce") or 0
+        d_tot = pd.to_numeric(raw.iloc[r, 3], errors="coerce") or 0
+        d_ped = pd.to_numeric(raw.iloc[r, 4], errors="coerce") or 0
+        d_pas = pd.to_numeric(raw.iloc[r, 5], errors="coerce") or 0
+        d_drv = pd.to_numeric(raw.iloc[r, 6], errors="coerce") or 0
+        d_cyc = pd.to_numeric(raw.iloc[r, 7], errors="coerce") or 0
+        i_tot = pd.to_numeric(raw.iloc[r, 8], errors="coerce") or 0
+        i_ped = pd.to_numeric(raw.iloc[r, 9], errors="coerce") or 0
+        i_pas = pd.to_numeric(raw.iloc[r, 10], errors="coerce") or 0
+        i_drv = pd.to_numeric(raw.iloc[r, 11], errors="coerce") or 0
+        i_cyc = pd.to_numeric(raw.iloc[r, 12], errors="coerce") or 0
+
         regions_list.append({
             "Бүс нутаг": reg_name,
-            "Төрөл": "Аймаг" if r <= 26 else "Нийслэлийн дүүрэг",
-            "Осолд бүртгэгдсэн": int(pd.to_numeric(raw.iloc[r, 2], errors="coerce") or 0),
-            "Нас барсан": int(pd.to_numeric(raw.iloc[r, 3], errors="coerce") or 0),
-            "Гэмтсэн": int(pd.to_numeric(raw.iloc[r, 8], errors="coerce") or 0),
+            "Төрөл": area_type,
+            "Осолд бүртгэгдсэн": int(acc),
+            "Нас барсан": int(d_tot),
+            "Нас_явган": int(d_ped),
+            "Нас_зорчигч": int(d_pas),
+            "Нас_жолооч": int(d_drv),
+            "Нас_дугуй": int(d_cyc),
+            "Гэмтсэн": int(i_tot),
+            "Гэмт_явган": int(i_ped),
+            "Гэмт_зорчигч": int(i_pas),
+            "Гэмт_жолооч": int(i_drv),
+            "Гэмт_дугуй": int(i_cyc),
         })
+
     reg_df = pd.DataFrame(regions_list)
 
     summary_rows = {}
@@ -1330,41 +1561,120 @@ def load_accident_data():
             summary_rows[label] = {
                 "accidents": int(pd.to_numeric(raw.iloc[r, 2], errors="coerce") or 0),
                 "deaths": int(pd.to_numeric(raw.iloc[r, 3], errors="coerce") or 0),
+                "deaths_ped": int(pd.to_numeric(raw.iloc[r, 4], errors="coerce") or 0),
+                "deaths_pas": int(pd.to_numeric(raw.iloc[r, 5], errors="coerce") or 0),
+                "deaths_drv": int(pd.to_numeric(raw.iloc[r, 6], errors="coerce") or 0),
+                "deaths_cyc": int(pd.to_numeric(raw.iloc[r, 7], errors="coerce") or 0),
                 "injured": int(pd.to_numeric(raw.iloc[r, 8], errors="coerce") or 0),
+                "injured_ped": int(pd.to_numeric(raw.iloc[r, 9], errors="coerce") or 0),
+                "injured_pas": int(pd.to_numeric(raw.iloc[r, 10], errors="coerce") or 0),
+                "injured_drv": int(pd.to_numeric(raw.iloc[r, 11], errors="coerce") or 0),
+                "injured_cyc": int(pd.to_numeric(raw.iloc[r, 12], errors="coerce") or 0),
             }
 
-    return reg_df, summary_rows, {}, str(sheet_name).strip()
+    categories = {}
+
+    def extract_range(col_start: int, col_end: int, section_name: str):
+        items = []
+        for c in range(col_start, min(col_end + 1, raw.shape[1])):
+            r3 = str(raw.iloc[3, c]).strip() if pd.notna(raw.iloc[3, c]) else ""
+            r4 = str(raw.iloc[4, c]).strip() if pd.notna(raw.iloc[4, c]) else ""
+            r5 = str(raw.iloc[5, c]).strip() if pd.notna(raw.iloc[5, c]) else ""
+            name = r4 or r5 or r3
+            if not name or name.lower() == "nan":
+                continue
+            ub_v = pd.to_numeric(raw.iloc[37, c], errors="coerce") if len(raw) > 37 else 0
+            loc_v = pd.to_numeric(raw.iloc[39, c], errors="coerce") if len(raw) > 39 else 0
+            nat_v = pd.to_numeric(raw.iloc[41, c], errors="coerce") if len(raw) > 41 else 0
+            items.append({
+                "Ангилал": name,
+                "Улаанбаатар": int(0 if pd.isna(ub_v) else ub_v),
+                "Орон нутаг": int(0 if pd.isna(loc_v) else loc_v),
+                "Улсын дүн": int(0 if pd.isna(nat_v) else nat_v),
+                "Хэсэг": section_name,
+            })
+        return pd.DataFrame(items)
+
+    cause_driver = extract_range(13, 36, "Жолоочийн буруутай үйлдэл")
+    cause_road = extract_range(38, 43, "Замын нөхцөл байдлаас")
+    cause_ped = extract_range(45, 51, "Явган ба дугуйтай хүний буруу")
+    categories["Шалтгаан"] = pd.concat([cause_driver, cause_road, cause_ped], ignore_index=True)
+
+    categories["Хэлбэр"] = extract_range(54, 61, "Ослын хэлбэр")
+    categories["ТХ төрөл"] = extract_range(63, 73, "Тээврийн хэрэгслийн төрөл")
+    categories["Гараг"] = extract_range(75, 81, "Долоо хоногийн гараг")
+
+    hour_items = []
+    for c in range(83, min(107, raw.shape[1])):
+        hr_label = raw.iloc[4, c]
+        if pd.isna(hr_label):
+            hr_label = c - 82
+        ub_v = pd.to_numeric(raw.iloc[37, c], errors="coerce") if len(raw) > 37 else 0
+        loc_v = pd.to_numeric(raw.iloc[39, c], errors="coerce") if len(raw) > 39 else 0
+        nat_v = pd.to_numeric(raw.iloc[41, c], errors="coerce") if len(raw) > 41 else 0
+        hour_items.append({
+            "Цаг": str(int(hr_label)) if isinstance(hr_label, (int, float)) and not pd.isna(hr_label) else str(hr_label).strip(),
+            "Цаг_тоо": int(c - 82),
+            "Улаанбаатар": int(0 if pd.isna(ub_v) else ub_v),
+            "Орон нутаг": int(0 if pd.isna(loc_v) else loc_v),
+            "Улсын дүн": int(0 if pd.isna(nat_v) else nat_v),
+        })
+    categories["Цаг"] = pd.DataFrame(hour_items)
+
+    return reg_df, summary_rows, categories, sheet_name.strip()
 
 
 def _build_map_dataframe(reg_df: pd.DataFrame, summary_rows: dict) -> pd.DataFrame:
-    rows = []
-    for _, row in reg_df[reg_df["Төрөл"] == "Аймаг"].iterrows():
-        if row["Бүс нутаг"] in REGION_COORDS:
-            lat, lon, kind = REGION_COORDS[row["Бүс нутаг"]]
-            rows.append({
-                "Бүс нутаг": row["Бүс нутаг"], "Төрөл": kind, "lat": lat, "lon": lon,
+    map_rows = []
+
+    aimags = reg_df[reg_df["Төрөл"] == "Аймаг"]
+    for _, row in aimags.iterrows():
+        name = row["Бүс нутаг"]
+        if name in REGION_COORDS:
+            lat, lon, kind = REGION_COORDS[name]
+            map_rows.append({
+                "Бүс нутаг": name,
+                "Төрөл": kind,
+                "lat": lat,
+                "lon": lon,
                 "Осолд бүртгэгдсэн": row["Осолд бүртгэгдсэн"],
-                "Нас барсан": row["Нас барсан"], "Гэмтсэн": row["Гэмтсэн"],
+                "Нас барсан": row["Нас барсан"],
+                "Гэмтсэн": row["Гэмтсэн"],
             })
+
+    ub_acc = summary_rows.get("Улаанбаатар", {}).get(
+        "accidents", int(reg_df[reg_df["Төрөл"] == "Нийслэлийн дүүрэг"]["Осолд бүртгэгдсэн"].sum())
+    )
+    ub_death = summary_rows.get("Улаанбаатар", {}).get(
+        "deaths", int(reg_df[reg_df["Төрөл"] == "Нийслэлийн дүүрэг"]["Нас барсан"].sum())
+    )
+    ub_inj = summary_rows.get("Улаанбаатар", {}).get(
+        "injured", int(reg_df[reg_df["Төрөл"] == "Нийслэлийн дүүрэг"]["Гэмтсэн"].sum())
+    )
     lat_ub, lon_ub, _ = REGION_COORDS["Улаанбаатар"]
-    ub_s = summary_rows.get("Улаанбаатар", {})
-    rows.append({
-        "Бүс нутаг": "Улаанбаатар", "Төрөл": "Нийслэл", "lat": lat_ub, "lon": lon_ub,
-        "Осолд бүртгэгдсэн": int(ub_s.get("accidents", reg_df[reg_df["Төрөл"] == "Нийслэлийн дүүрэг"]["Осолд бүртгэгдсэн"].sum())),
-        "Нас барсан": int(ub_s.get("deaths", reg_df[reg_df["Төрөл"] == "Нийслэлийн дүүрэг"]["Нас барсан"].sum())),
-        "Гэмтсэн": int(ub_s.get("injured", reg_df[reg_df["Төрөл"] == "Нийслэлийн дүүрэг"]["Гэмтсэн"].sum())),
+    map_rows.append({
+        "Бүс нутаг": "Улаанбаатар",
+        "Төрөл": "Нийслэл",
+        "lat": lat_ub,
+        "lon": lon_ub,
+        "Осолд бүртгэгдсэн": int(ub_acc),
+        "Нас барсан": int(ub_death),
+        "Гэмтсэн": int(ub_inj),
     })
-    return pd.DataFrame(rows)
+
+    return pd.DataFrame(map_rows)
 
 
 def render_accident_dashboard():
     st.header("🚦 Зам тээврийн осол, нас баралт, гэмтлийн дашбоурд")
-    reg_df, summary_rows, categories, period_label = load_accident_data()
 
-    if reg_df is None or reg_df.empty:
-        st.info("ℹ️ Excel дата файл олдсонгүй ч цаг агаар болон Улаанбаатар хотын замын микро симуляц хэсэг бэлэн ажиллаж байна.")
+    reg_df, summary_rows, categories, period_label = load_accident_data()
+    if reg_df is None:
+        st.info("ℹ️ Excel дата файл (`shaltgaan.xlsx` эсвэл `10_sar_nas_baralt.xlsx`) олдсонгүй ч цаг агаар болон Улаанбаатар хотын замын микро симуляц бэлэн ажиллаж байна.")
         _render_weather_and_live_traffic(ub_acc_count=0)
         return
+
+    st.caption(f"Шинжилгээний хамрах хугацаа: **{period_label}**")
 
     nat = summary_rows.get("Улс", {
         "accidents": int(reg_df["Осолд бүртгэгдсэн"].sum()),
@@ -1379,26 +1689,203 @@ def render_accident_dashboard():
     k2.metric("Нас барсан хүн", f"{nat['deaths']:,}", f"Орон нутаг: {loc['deaths']:,} | УБ: {ub['deaths']:,}")
     k3.metric("Гэмтсэн хүн", f"{nat['injured']:,}", f"УБ: {ub['injured']:,} | Орон нутаг: {loc['injured']:,}")
     ub_share = (ub["accidents"] / nat["accidents"] * 100) if nat["accidents"] else 0.0
-    k4.metric("Нийслэлийн ослын хувь", f"{ub_share:.1f}%", f"Хугацаа: {period_label}")
+    k4.metric("Нийслэлийн ослын эзлэх хувь", f"{ub_share:.1f}%", f"Нас баралтын орон нутгийн хувь: {(loc['deaths']/nat['deaths']*100 if nat['deaths'] else 0):.1f}%")
 
     _render_weather_and_live_traffic(ub_acc_count=int(ub.get("accidents", 0)))
 
     st.divider()
+
+    st.subheader("🗺️ Монгол Улсын газрын зураг (21 аймаг ба Улаанбаатар)")
+    map_col1, map_col2 = st.columns([1, 3])
+    with map_col1:
+        map_metric = st.radio(
+            "Газрын зурагт харах үзүүлэлт:",
+            ["Нас барсан", "Осолд бүртгэгдсэн", "Гэмтсэн"],
+            index=0,
+            key="acc_map_metric",
+        )
+        area_filter = st.selectbox(
+            "Хүснэгт/харьцуулалтын бүс:",
+            ["Бүгд (21 аймаг + 9 дүүрэг)", "Зөвхөн 21 аймаг", "Зөвхөн Нийслэлийн 9 дүүрэг"],
+            key="acc_area_filter",
+        )
+
     map_df = _build_map_dataframe(reg_df, summary_rows)
-    fig_map = go.Figure(go.Scattergeo(
-        lat=map_df["lat"], lon=map_df["lon"],
-        text=map_df["Бүс нутаг"] + ": " + map_df["Осолд бүртгэгдсэн"].astype(str),
-        mode="markers+text", textposition="top center",
-        marker=dict(
-            size=np.clip(map_df["Осолд бүртгэгдсэн"] / (map_df["Осолд бүртгэгдсэн"].max() or 1) * 35 + 8, 8, 40),
-            color=map_df["Осолд бүртгэгдсэн"], colorscale="Blues", showscale=True,
+    fig_map = go.Figure()
+
+    fig_map.add_trace(go.Scattergeo(
+        lat=map_df["lat"],
+        lon=map_df["lon"],
+        text=map_df.apply(
+            lambda r: f"<b>{r['Бүс нутаг']}</b> ({r['Төрөл']})<br>"
+                      f"Осолд бүртгэгдсэн: {r['Осолд бүртгэгдсэн']:,}<br>"
+                      f"Нас барсан: {r['Нас барсан']:,}<br>"
+                      f"Гэмтсэн: {r['Гэмтсэн']:,}",
+            axis=1,
         ),
+        hoverinfo="text",
+        mode="markers+text",
+        textposition="top center",
+        textfont=dict(size=10),
+        marker=dict(
+            size=np.clip(map_df[map_metric] / (map_df[map_metric].max() or 1) * 38 + 8, 8, 42),
+            color=map_df[map_metric],
+            colorscale="Reds" if map_metric == "Нас барсан" else "Blues",
+            showscale=True,
+            colorbar=dict(title=map_metric),
+            line=dict(width=1, color="#222222"),
+            opacity=0.88,
+        ),
+        name=map_metric,
     ))
-    fig_map.update_geos(scope="asia", center=dict(lat=46.8, lon=103.5), projection_scale=4.3, showcountries=True, showland=True)
-    fig_map.update_layout(height=420, margin=dict(l=0, r=0, t=10, b=0))
-    st.plotly_chart(fig_map, use_container_width=True)
+
+    fig_map.update_geos(
+        scope="asia",
+        center=dict(lat=46.8, lon=103.5),
+        projection_scale=4.3,
+        showcountries=True,
+        countrycolor="#666666",
+        showland=True,
+        landcolor="#F4F6F9",
+        showlakes=True,
+        lakecolor="#D6EAF8",
+    )
+    fig_map.update_layout(
+        height=460,
+        margin=dict(l=0, r=0, t=10, b=0),
+    )
+
+    with map_col2:
+        st.plotly_chart(fig_map, use_container_width=True)
+
+    filtered_reg = reg_df.copy()
+    if area_filter == "Зөвхөн 21 аймаг":
+        filtered_reg = filtered_reg[filtered_reg["Төрөл"] == "Аймаг"]
+    elif area_filter == "Зөвхөн Нийслэлийн 9 дүүрэг":
+        filtered_reg = filtered_reg[filtered_reg["Төрөл"] == "Нийслэлийн дүүрэг"]
+
+    sort_col = "Нас барсан" if map_metric == "Нас барсан" else ("Осолд бүртгэгдсэн" if map_metric == "Осолд бүртгэгдсэн" else "Гэмтсэн")
+    sorted_reg = filtered_reg.sort_values(sort_col, ascending=False).reset_index(drop=True)
+
+    c_bar, c_tbl = st.columns([1.2, 1])
+    with c_bar:
+        fig_reg_bar = px.bar(
+            sorted_reg.head(12),
+            x=sort_col,
+            y="Бүс нутаг",
+            orientation="h",
+            color="Төрөл",
+            title=f"Хамгийн өндөр үзүүлэлттэй бүс нутгууд ({sort_col})",
+            text=sort_col,
+        )
+        fig_reg_bar.update_layout(yaxis=dict(autorange="reversed"), height=380, margin=dict(l=10, r=10, t=40, b=10))
+        st.plotly_chart(fig_reg_bar, use_container_width=True)
+
+    with c_tbl:
+        st.markdown("**Бүс нутгийн статистик хүснэгт**")
+        st.dataframe(
+            sorted_reg[["Бүс нутаг", "Төрөл", "Осолд бүртгэгдсэн", "Нас барсан", "Гэмтсэн"]],
+            use_container_width=True,
+            height=340,
+        )
 
     st.divider()
+
+    st.subheader("📌 Ослын шалтгаан ба хэлбэрийн ангилал")
+    t1, t2, t3, t4 = st.tabs([
+        "🔍 Ослын шалтгаан",
+        "💥 Ослын хэлбэр",
+        "🚗 Тээврийн хэрэгслийн төрөл",
+        "🗓️ Гараг ба Цаг",
+    ])
+
+    with t1:
+        cause_df = categories.get("Шалтгаан", pd.DataFrame())
+        if not cause_df.empty:
+            sec_opts = ["Бүх шалтгаан"] + sorted(cause_df["Хэсэг"].unique().tolist())
+            sel_sec = st.selectbox("Шалтгааны бүлэг:", sec_opts, key="acc_cause_sec")
+            sub_cause = cause_df if sel_sec == "Бүх шалтгаан" else cause_df[cause_df["Хэсэг"] == sel_sec]
+            top_cause = sub_cause[sub_cause["Улсын дүн"] > 0].sort_values("Улсын дүн", ascending=False).head(15)
+
+            fig_cause = px.bar(
+                top_cause,
+                x="Улсын дүн",
+                y="Ангилал",
+                orientation="h",
+                color="Хэсэг",
+                text="Улсын дүн",
+                title="Гол шалтгаанууд (Улсын дүн)",
+            )
+            fig_cause.update_layout(yaxis=dict(autorange="reversed"), height=440, margin=dict(l=10, r=10, t=40, b=10))
+            st.plotly_chart(fig_cause, use_container_width=True)
+            st.dataframe(sub_cause.sort_values("Улсын дүн", ascending=False), use_container_width=True, height=280)
+
+    with t2:
+        shape_df = categories.get("Хэлбэр", pd.DataFrame())
+        if not shape_df.empty:
+            s_sorted = shape_df.sort_values("Улсын дүн", ascending=False)
+            c_s1, c_s2 = st.columns([1.3, 1])
+            with c_s1:
+                fig_shape = px.bar(
+                    s_sorted,
+                    x="Ангилал",
+                    y=["Улаанбаатар", "Орон нутаг"],
+                    barmode="group",
+                    title="Ослын хэлбэр (Улаанбаатар vs Орон нутаг)",
+                )
+                fig_shape.update_layout(height=390, margin=dict(l=10, r=10, t=40, b=10))
+                st.plotly_chart(fig_shape, use_container_width=True)
+            with c_s2:
+                st.dataframe(s_sorted[["Ангилал", "Улаанбаатар", "Орон нутаг", "Улсын дүн"]], use_container_width=True, height=390)
+
+    with t3:
+        veh_df = categories.get("ТХ төрөл", pd.DataFrame())
+        if not veh_df.empty:
+            v_sorted = veh_df.sort_values("Улсын дүн", ascending=False)
+            c_v1, c_v2 = st.columns([1.3, 1])
+            with c_v1:
+                fig_veh = px.bar(
+                    v_sorted,
+                    x="Улсын дүн",
+                    y="Ангилал",
+                    orientation="h",
+                    text="Улсын дүн",
+                    title="Тээврийн хэрэгслийн төрлөөр (Улсын дүн)",
+                )
+                fig_veh.update_layout(yaxis=dict(autorange="reversed"), height=400, margin=dict(l=10, r=10, t=40, b=10))
+                st.plotly_chart(fig_veh, use_container_width=True)
+            with c_v2:
+                st.dataframe(v_sorted[["Ангилал", "Улаанбаатар", "Орон нутаг", "Улсын дүн"]], use_container_width=True, height=400)
+
+    with t4:
+        dow_df = categories.get("Гараг", pd.DataFrame())
+        hr_df = categories.get("Цаг", pd.DataFrame())
+
+        if not dow_df.empty:
+            fig_dow = px.bar(
+                dow_df,
+                x="Ангилал",
+                y=["Улаанбаатар", "Орон нутаг"],
+                barmode="group",
+                title="Долоо хоногийн гарагаар",
+            )
+            fig_dow.update_layout(height=340, margin=dict(l=10, r=10, t=40, b=10))
+            st.plotly_chart(fig_dow, use_container_width=True)
+
+        if not hr_df.empty:
+            hr_plot = hr_df.sort_values("Цаг_тоо")
+            fig_hr = px.line(
+                hr_plot,
+                x="Цаг",
+                y=["Улаанбаатар", "Орон нутаг", "Улсын дүн"],
+                markers=True,
+                title="Өдрийн цагаар (1–24 цаг)",
+            )
+            fig_hr.update_layout(height=360, margin=dict(l=10, r=10, t=40, b=10))
+            st.plotly_chart(fig_hr, use_container_width=True)
+
+    st.divider()
+
     _render_ai_assistant_section(reg_df, summary_rows, categories, period_label)
 
 

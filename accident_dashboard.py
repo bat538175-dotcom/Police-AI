@@ -88,7 +88,6 @@ def _find_file(candidates: list[str]) -> str | None:
     for path in candidates:
         if os.path.exists(path):
             return path
-    # Дэд хавтаснуудаас .xlsx файл хайх нөөц шалгалт
     for root, _, files in os.walk("."):
         for fname in files:
             if fname.lower().endswith(".xlsx"):
@@ -169,7 +168,7 @@ def _fetch_all_regions_weather() -> dict:
 def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
     c_lat, c_lon, c_zoom = UB_DISTRICTS_COORDS.get(ub_area, (47.9182, 106.9176, 14))
 
-    sim_html = f"""
+    sim_template = """
     <!DOCTYPE html>
     <html>
     <head>
@@ -177,34 +176,34 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
         <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
         <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
         <style>
-            * {{ box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }}
-            body {{ background: #0f172a; color: #f1f5f9; }}
-            .sim-container {{
+            * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+            body { background: #0f172a; color: #f1f5f9; }
+            .sim-wrap {
                 background: #0f172a;
                 border: 1px solid rgba(56, 189, 248, 0.45);
                 border-radius: 10px;
                 padding: 10px;
-            }}
-            .controls-grid {{
+            }
+            .ctrl-grid {
                 display: grid;
                 grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
                 gap: 6px;
                 margin-bottom: 8px;
-            }}
-            .ctrl-item {{
+            }
+            .ctrl-box {
                 background: #1e293b;
                 border: 1px solid #334155;
                 border-radius: 7px;
                 padding: 6px 8px;
-            }}
-            .ctrl-item label {{
+            }
+            .ctrl-box label {
                 display: block;
                 font-size: 10px;
                 color: #94a3b8;
                 margin-bottom: 3px;
                 font-weight: 600;
-            }}
-            input[type="text"], select, input[type="range"] {{
+            }
+            input[type="text"], select, input[type="range"] {
                 width: 100%;
                 background: #0f172a;
                 color: #f8fafc;
@@ -212,8 +211,8 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
                 border-radius: 5px;
                 padding: 4px 6px;
                 font-size: 11px;
-            }}
-            .toolbar {{
+            }
+            .toolbar {
                 display: flex;
                 flex-wrap: wrap;
                 justify-content: space-between;
@@ -221,9 +220,9 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
                 gap: 6px;
                 margin-bottom: 8px;
                 font-size: 11px;
-            }}
-            .btn-row {{ display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }}
-            button {{
+            }
+            .btn-group { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+            button {
                 background: #0284c7;
                 color: #fff;
                 border: none;
@@ -232,32 +231,32 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
                 font-size: 11px;
                 font-weight: 600;
                 cursor: pointer;
-            }}
-            button.sec {{ background: #334155; }}
-            button.active-pin {{ background: #ea580c; }}
-            button.sound-on {{ background: #059669; }}
-            button.sound-off {{ background: #475569; }}
-            #mapBox {{
+            }
+            button.sec { background: #334155; }
+            button.pin-active { background: #ea580c; }
+            button.sig-on { background: #059669; }
+            button.sig-off { background: #475569; }
+            #mapFrame {
                 position: relative;
                 width: 100%;
                 height: 390px;
                 border-radius: 8px;
                 overflow: hidden;
                 border: 2px solid #334155;
-            }}
-            #mapBox.danger-border {{
+            }
+            #mapFrame.alert-state {
                 border-color: #ef4444;
                 box-shadow: 0 0 14px rgba(239, 68, 68, 0.55);
-            }}
-            #realUbMap {{ width: 100%; height: 100%; z-index: 1; background: #111827; }}
-            #microCarCanvas {{
+            }
+            #osmMapDiv { width: 100%; height: 100%; z-index: 1; background: #1e293b; }
+            #trafficCanvas {
                 position: absolute;
                 top: 0; left: 0;
                 width: 100%; height: 100%;
                 pointer-events: none;
                 z-index: 500;
-            }}
-            .status-pill {{
+            }
+            .top-badge {
                 position: absolute;
                 top: 8px; right: 8px;
                 z-index: 650;
@@ -268,25 +267,25 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
                 font-size: 11px;
                 font-weight: 700;
                 pointer-events: none;
-            }}
-            .status-pill.danger {{
+            }
+            .top-badge.warn {
                 background: rgba(127, 29, 29, 0.95);
                 border-color: #f87171;
                 color: #fecaca;
-            }}
-            .pin-hint {{
+            }
+            .pin-tip {
                 position: absolute;
-                top: 8px; left: 50px;
+                top: 8px; left: 48px;
                 z-index: 650;
                 background: rgba(15, 23, 42, 0.88);
-                border: 1px solid rgba(251, 146, 60, 0.6);
+                border: 1px solid rgba(251, 146, 60, 0.65);
                 border-radius: 6px;
                 padding: 4px 8px;
                 font-size: 10px;
                 color: #fed7aa;
                 pointer-events: none;
-            }}
-            .legend-strip {{
+            }
+            .legend-box {
                 position: absolute;
                 bottom: 8px; left: 8px;
                 z-index: 650;
@@ -296,378 +295,415 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
                 padding: 4px 8px;
                 font-size: 10px;
                 pointer-events: none;
-            }}
-            .metrics-bottom {{
+            }
+            .kpi-panel {
                 display: grid;
                 grid-template-columns: repeat(4, 1fr);
                 gap: 6px;
                 margin-top: 8px;
-            }}
-            .metric-card {{
+            }
+            .kpi-box {
                 background: #1e293b;
                 border: 1px solid #334155;
                 border-radius: 7px;
                 padding: 7px 8px;
                 text-align: center;
-            }}
-            .m-title {{ font-size: 10px; color: #94a3b8; font-weight: 600; }}
-            .m-val {{ font-size: 15px; font-weight: 800; margin-top: 2px; }}
-            .m-diff {{ font-size: 10px; font-weight: 700; margin-top: 2px; }}
-            .good {{ color: #34d399; }}
-            .bad {{ color: #f87171; }}
-            .flat {{ color: #94a3b8; }}
+            }
+            .k-lbl { font-size: 10px; color: #94a3b8; font-weight: 600; }
+            .k-val { font-size: 15px; font-weight: 800; margin-top: 2px; }
+            .k-sub { font-size: 10px; font-weight: 700; margin-top: 2px; }
+            .pos { color: #34d399; }
+            .neg { color: #f87171; }
+            .neu { color: #94a3b8; }
         </style>
     </head>
     <body>
-    <div class="sim-container">
-        <div class="controls-grid">
-            <div class="ctrl-item">
-                <label>🔍 Гудамж зам хайх / сонгох</label>
-                <input id="roadSearchBox" list="realRoadNames" type="text" placeholder="Энхтайван, Бага тойруу, Нарны..." value="Бүх харагдах замын сүлжээ" />
-                <datalist id="realRoadNames"></datalist>
+    <div class="sim-wrap">
+        <div class="ctrl-grid">
+            <div class="ctrl-box">
+                <label>🔍 Бодит гудамж зам хайх / сонгох</label>
+                <input id="roadFilterInput" list="osmRoadSuggestions" type="text" placeholder="Энхтайван, Бага тойруу, Нарны..." value="Бүх харагдах авто зам" />
+                <datalist id="osmRoadSuggestions"></datalist>
             </div>
-            <div class="ctrl-item">
+            <div class="ctrl-box">
                 <label>🔀 Урсгал чиглэл & эргэлтийн горим</label>
-                <select id="corridorRule">
-                    <option value="two_way">Хэвийн (2 чигийн урсгал)</option>
-                    <option value="oneway_dir1">1 чиг (Чиглэл A → B)</option>
-                    <option value="oneway_dir2">1 чиг (Эсрэг чиглэл B → A)</option>
+                <select id="flowPolicySelect">
+                    <option value="two_way_lanes">Эсрэг чиглэл + эгнээний урсгал</option>
+                    <option value="oneway_forward">1 чигийн урсгал (Чиглэл A → B)</option>
+                    <option value="oneway_reverse">1 чигийн урсгал (Эсрэг B → A)</option>
                     <option value="no_left_turn">Зүүн эргэлт хориглох</option>
-                    <option value="lane_blocked">1 эгнээ хаах / саатал</option>
+                    <option value="lane_closed">Гарц/эгнээ хаах / саатал</option>
                 </select>
             </div>
-            <div class="ctrl-item">
-                <label>🚗 Машины тоо: <span id="carCountLbl">90</span></label>
-                <input id="carCountSlider" type="range" min="20" max="220" step="5" value="90" />
+            <div class="ctrl-box">
+                <label>🚗 Машины тоо: <span id="vehTotalLbl">100</span></label>
+                <input id="vehTotalSlider" type="range" min="20" max="240" step="5" value="100" />
             </div>
-            <div class="ctrl-item">
-                <label>🌦️ Замын нөхцөл / ачаалал</label>
-                <select id="envCond">
-                    <option value="normal">Хуурай, хэвийн</option>
-                    <option value="slippery">Цас, халтиргаа (-25%)</option>
-                    <option value="rush_hour">Оргил цагийн ачаалал</option>
+            <div class="ctrl-box">
+                <label>🚦 Гэрлэн дохио / гарцын горим</label>
+                <select id="signalModeSelect">
+                    <option value="adaptive">Ухаалаг гэрлэн дохио + гарц</option>
+                    <option value="ped_heavy">Явган гарц ачаалалтай (удаан зогсолт)</option>
+                    <option value="green_wave">Ногоон долгион (хурдан нэвтрэлт)</option>
                 </select>
             </div>
         </div>
 
         <div class="toolbar">
-            <div class="btn-row">
-                <button id="btnPinRoute" class="sec">📍 Олон цэг холбох (0)</button>
-                <button id="btnClearPins" class="sec">✖ Цэвэрлэх</button>
-                <button id="btnMinusCars" class="sec">➖ 15</button>
-                <button id="btnPlusCars" class="sec">➕ 15</button>
-                <button id="btnPauseSim">⏸ Зогсоох</button>
-                <button id="btnSoundAlert" class="sound-off">🔇 Сигнаал</button>
-                <button id="btnReloadOsm" class="sec">🔄 Зам шинэчлэх</button>
+            <div class="btn-group">
+                <button id="btnMultiPin" class="sec">📍 Олон цэг холбох (0)</button>
+                <button id="btnWipePins" class="sec">✖ Цэг цэвэрлэх</button>
+                <button id="btnDec15" class="sec">➖ 15</button>
+                <button id="btnInc15" class="sec">➕ 15</button>
+                <button id="btnPause">⏸ Зогсоох</button>
+                <button id="btnAlarm" class="sig-off">🔇 Сигнаал</button>
+                <button id="btnFetchRoads" class="sec">🔄 Зам татах</button>
             </div>
             <div style="color:#38bdf8;">
-                Бүс: <b>{ub_area}</b> | УБ осол: <b>{ub_acc_count:,}</b>
+                Бүс: <b>__AREA__</b> | УБ осол: <b>__ACC_COUNT__</b>
             </div>
         </div>
 
-        <div id="mapBox">
-            <div id="realUbMap"></div>
-            <canvas id="microCarCanvas"></canvas>
-            <div id="pinInstruction" class="pin-hint">💡 "Олон цэг холбох" товч дараад зураг дээр 4–5+ цэг товшино уу</div>
-            <div id="liveAlertPill" class="status-pill">🟢 Замын сүлжээ бэлэн</div>
-            <div class="legend-strip">
-                <span style="color:#f97316; font-weight:700;">━</span> Сонгосон/холбосон зам &nbsp;|&nbsp;
+        <div id="mapFrame">
+            <div id="osmMapDiv"></div>
+            <canvas id="trafficCanvas"></canvas>
+            <div id="pinTipBox" class="pin-tip">💡 "Олон цэг холбох" товч дараад газрын зураг дээр 4–5+ цэг товшино уу</div>
+            <div id="topStatusBadge" class="top-badge">⏳ Бодит авто зам татаж байна...</div>
+            <div class="legend-box">
+                <span style="color:#f97316; font-weight:700;">━</span> Сонгосон зам &nbsp;|&nbsp;
                 <span style="color:#10b981; font-weight:700;">━</span> 1 чиг &nbsp;|&nbsp;
-                <span style="color:#38bdf8; font-weight:700;">━</span> Авто зам &nbsp;|&nbsp;
-                ▪ Тэрэг / автобус
+                <span style="color:#2563eb; font-weight:700;">━</span> 2–4+ эгнээ &nbsp;|&nbsp;
+                🚦 Гэрлэн дохио & гарц
             </div>
         </div>
 
-        <div class="metrics-bottom">
-            <div class="metric-card">
-                <div class="m-title">Дундаж хурд</div>
-                <div id="kpiAvgSpeed" class="m-val" style="color:#34d399;">25.0 км/ц</div>
-                <div id="kpiSpeedDelta" class="m-diff flat">Суурь хурд: 25.0 км/ц</div>
+        <div class="kpi-panel">
+            <div class="kpi-box">
+                <div class="k-lbl">Дундаж хурд</div>
+                <div id="outSpeed" class="k-val" style="color:#34d399;">25.0 км/ц</div>
+                <div id="outSpeedDiff" class="k-sub neu">Суурь хурд: 25.0 км/ц</div>
             </div>
-            <div class="metric-card">
-                <div class="m-title">Түгжрэл / Сийрэгжилт</div>
-                <div id="kpiCongest" class="m-val" style="color:#fbbf24;">24%</div>
-                <div id="kpiCongestDelta" class="m-diff flat">Зогссон: 0 т/х</div>
+            <div class="kpi-box">
+                <div class="k-lbl">Дохио/гарц дээр зогсох хугацаа</div>
+                <div id="outStopTime" class="k-val" style="color:#fbbf24;">14.0 сек</div>
+                <div id="outStopDiff" class="k-sub neu">Түгжрэл: 0% | Зогссон: 0</div>
             </div>
-            <div class="metric-card">
-                <div class="m-title">Ослын эрсдэлийн индекс</div>
-                <div id="kpiAccRisk" class="m-val" style="color:#38bdf8;">ДУНД (50)</div>
-                <div id="kpiRiskDelta" class="m-diff flat">Хэвийн түвшин</div>
+            <div class="kpi-box">
+                <div class="k-lbl">Ослын эрсдэлийн индекс</div>
+                <div id="outRisk" class="k-val" style="color:#38bdf8;">ДУНД (50)</div>
+                <div id="outRiskDiff" class="k-sub neu">Хэвийн түвшин</div>
             </div>
-            <div class="metric-card">
-                <div class="m-title">Нэвтрүүлэлт & Зөрчил</div>
-                <div id="kpiFlowRate" class="m-val" style="color:#c084fc;">-- т/ц</div>
-                <div id="kpiConflictInfo" class="m-diff flat">Огтлолцол хэвийн</div>
+            <div class="kpi-box">
+                <div class="k-lbl">Эгнээний урсгал & Зөрчил</div>
+                <div id="outThroughput" class="k-val" style="color:#c084fc;">-- т/ц</div>
+                <div id="outConflict" class="k-sub neu">Огтлолцол хэвийн</div>
             </div>
         </div>
     </div>
 
     <script>
-    (function() {{
-        let map = null;
-        let tileOk = false;
-        try {{
-            map = L.map("realUbMap", {{ center: [{c_lat}, {c_lon}], zoom: {c_zoom}, zoomControl: true }});
-            const tileLayer = L.tileLayer("https://{{s}}.tile.openstreetmap.org/{{z}}/{{x}}/{{y}}.png", {{
-                attribution: "&copy; OpenStreetMap",
-                maxZoom: 19
-            }});
-            tileLayer.on("tileload", () => {{ tileOk = true; }});
-            tileLayer.addTo(map);
-        }} catch (e) {{
-            map = null;
-        }}
+    (function() {
+        const INIT_LAT = __LAT__;
+        const INIT_LON = __LON__;
+        const INIT_ZOOM = __ZOOM__;
 
-        const canvas = document.getElementById("microCarCanvas");
+        const map = L.map("osmMapDiv", {
+            center: [INIT_LAT, INIT_LON],
+            zoom: INIT_ZOOM,
+            zoomControl: true
+        });
+
+        L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+            attribution: "&copy; OpenStreetMap contributors",
+            maxZoom: 19
+        }).addTo(map);
+
+        const canvas = document.getElementById("trafficCanvas");
         const ctx = canvas.getContext("2d");
-        const mapBox = document.getElementById("mapBox");
+        const mapFrame = document.getElementById("mapFrame");
 
-        function resizeCanvas() {{
-            const rect = mapBox.getBoundingClientRect();
-            canvas.width = Math.max(300, rect.width);
-            canvas.height = Math.max(250, rect.height);
-        }}
+        function resizeCanvas() {
+            const r = mapFrame.getBoundingClientRect();
+            canvas.width = Math.max(320, r.width);
+            canvas.height = Math.max(260, r.height);
+        }
         resizeCanvas();
         window.addEventListener("resize", resizeCanvas);
 
-        const searchBox = document.getElementById("roadSearchBox");
-        const roadDataList = document.getElementById("realRoadNames");
-        const ruleSel = document.getElementById("corridorRule");
-        const carSlider = document.getElementById("carCountSlider");
-        const carLbl = document.getElementById("carCountLbl");
-        const envSel = document.getElementById("envCond");
-        const alertPill = document.getElementById("liveAlertPill");
-        const pinBtn = document.getElementById("btnPinRoute");
-        const pinHint = document.getElementById("pinInstruction");
-        const soundBtn = document.getElementById("btnSoundAlert");
+        const filterInput = document.getElementById("roadFilterInput");
+        const suggestionsList = document.getElementById("osmRoadSuggestions");
+        const flowPolicySel = document.getElementById("flowPolicySelect");
+        const vehSlider = document.getElementById("vehTotalSlider");
+        const vehTotalLbl = document.getElementById("vehTotalLbl");
+        const signalModeSel = document.getElementById("signalModeSelect");
+        const statusBadge = document.getElementById("topStatusBadge");
+        const pinBtn = document.getElementById("btnMultiPin");
+        const pinTipBox = document.getElementById("pinTipBox");
+        const alarmBtn = document.getElementById("btnAlarm");
 
-        // Улаанбаатарын гол замуудын нөөц геометр (OSM Overpass хариу ирэх хүртэл болон офлайн үед шууд ажиллана)
-        const FALLBACK_WAYS = [
-            {{ id: 101, name: "Энхтайваны өргөн чөлөө (Баруун 4 - Талбай - Зүүн 4)", highway: "primary", rule: "two_way", selected: false,
-               coords: [[47.9173, 106.8825], [47.9182, 106.9035], [47.9188, 106.9176], [47.9185, 106.9355], [47.9176, 106.9565]] }},
-            {{ id: 102, name: "Бага тойруу (УИД - Тэнгис - МУИС - Багшийн дээд)", highway: "secondary", rule: "two_way", selected: false,
-               coords: [[47.9182, 106.9035], [47.9242, 106.9065], [47.9245, 106.9245], [47.9188, 106.9260], [47.9188, 106.9176]] }},
-            {{ id: 103, name: "Их тойруу (Баруун 4 - Гэсэр - Баянбүрд - 100 айл - Зүүн 4)", highway: "primary", rule: "two_way", selected: false,
-               coords: [[47.9173, 106.8825], [47.9265, 106.8890], [47.9288, 106.9115], [47.9282, 106.9345], [47.9176, 106.9565]] }},
-            {{ id: 104, name: "Нарны зам (Нарны гүүр - Энхтайваны гүүр - Нарантуул)", highway: "primary", rule: "two_way", selected: false,
-               coords: [[47.9092, 106.8620], [47.9098, 106.8895], [47.9102, 106.9185], [47.9106, 106.9380], [47.9110, 106.9680]] }},
-            {{ id: 105, name: "Чингисийн өргөн чөлөө (Талбай - 120 мянгат - Яармаг)", highway: "primary", rule: "two_way", selected: false,
-               coords: [[47.9188, 106.9176], [47.9102, 106.9185], [47.8985, 106.9182], [47.8895, 106.8980]] }},
-            {{ id: 106, name: "Олимпын гудамж - Зайсан чиглэл", highway: "secondary", rule: "two_way", selected: false,
-               coords: [[47.9188, 106.9260], [47.9105, 106.9265], [47.8985, 106.9270], [47.8840, 106.9165]] }}
-        ];
-
-        let realWays = JSON.parse(JSON.stringify(FALLBACK_WAYS));
-        let selectedRoadName = "";
-        let pinMode = false;
-        let pinnedPoints = [];
-        let pinMarkers = [];
+        let osmRoads = [];
+        let crosswalks = [];
+        let selectedRoadQuery = "";
+        let pinActive = false;
+        let routePins = [];
+        let pinLayerMarkers = [];
         let vehicles = [];
-        let running = true;
-        let soundOn = false;
+        let isRunning = true;
+        let alarmEnabled = false;
         let audioCtx = null;
-        let lastBeep = 0;
-        let tick = 0;
+        let lastBeepTs = 0;
+        let simTick = 0;
 
-        function populateRoadNames() {{
-            roadDataList.innerHTML = "";
-            const allOpt = document.createElement("option");
-            allOpt.value = "Бүх харагдах замын сүлжээ";
-            roadDataList.appendChild(allOpt);
-            const names = new Set();
-            realWays.forEach(w => {{
-                if (w.name && w.name !== "Нэргүй туслах зам") names.add(w.name);
-            }});
-            Array.from(names).sort().forEach(n => {{
-                const opt = document.createElement("option");
-                opt.value = n;
-                roadDataList.appendChild(opt);
-            }});
-        }}
-        populateRoadNames();
-
-        function toScreen(lat, lon) {{
-            if (map && tileOk) {{
-                const pt = map.latLngToContainerPoint([lat, lon]);
-                return {{ x: pt.x, y: pt.y }};
-            }}
-            const x = ((lon - 106.83) / 0.16) * canvas.width;
-            const y = ((47.945 - lat) / 0.075) * canvas.height;
-            return {{ x, y }};
-        }}
-
-        function triggerBeep() {{
-            if (!soundOn) return;
+        function playSignalBeep() {
+            if (!alarmEnabled) return;
             const now = Date.now();
-            if (now - lastBeep < 2800) return;
-            lastBeep = now;
-            try {{
+            if (now - lastBeepTs < 2800) return;
+            lastBeepTs = now;
+            try {
                 if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
                 if (audioCtx.state === "suspended") audioCtx.resume();
                 const osc = audioCtx.createOscillator();
                 const gain = audioCtx.createGain();
-                osc.type = "sine";
-                osc.frequency.setValueAtTime(760, audioCtx.currentTime);
-                osc.frequency.setValueAtTime(940, audioCtx.currentTime + 0.12);
-                gain.gain.setValueAtTime(0.10, audioCtx.currentTime);
+                osc.type = "triangle";
+                osc.frequency.setValueAtTime(820, audioCtx.currentTime);
+                osc.frequency.setValueAtTime(980, audioCtx.currentTime + 0.12);
+                gain.gain.setValueAtTime(0.11, audioCtx.currentTime);
                 gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.25);
                 osc.connect(gain);
                 gain.connect(audioCtx.destination);
                 osc.start();
                 osc.stop(audioCtx.currentTime + 0.25);
-            }} catch (e) {{}}
-        }}
+            } catch (e) {}
+        }
 
-        async function fetchOsmRoads() {{
-            if (!map) return;
+        function inferLaneCount(tags) {
+            if (tags && tags.lanes) {
+                const parsed = parseInt(tags.lanes, 10);
+                if (!isNaN(parsed) && parsed >= 2) return Math.min(6, parsed);
+            }
+            const hw = (tags && tags.highway) || "secondary";
+            if (hw === "trunk" || hw === "primary") return 4;
+            if (hw === "secondary") return 3;
+            return 2;
+        }
+
+        async function loadRealOsmNetwork() {
             const b = map.getBounds();
-            const q = `[out:json][timeout:10];way["highway"~"^(trunk|primary|secondary|tertiary)$"](${{b.getSouth().toFixed(5)}},${{b.getWest().toFixed(5)}},${{b.getNorth().toFixed(5)}},${{b.getEast().toFixed(5)}});out geom;`;
-            try {{
-                const resp = await fetch("https://overpass-api.de/api/interpreter", {{
+            const s = b.getSouth().toFixed(5);
+            const w = b.getWest().toFixed(5);
+            const n = b.getNorth().toFixed(5);
+            const e = b.getEast().toFixed(5);
+
+            statusBadge.textContent = "⏳ Бодит авто зам & гарц татаж байна...";
+            statusBadge.classList.remove("warn");
+
+            const overpassQuery = `[out:json][timeout:14];
+                (
+                  way["highway"~"^(trunk|primary|secondary|tertiary)$"](${s},${w},${n},${e});
+                  node["highway"~"^(traffic_signals|crossing)$"](${s},${w},${n},${e});
+                );
+                out geom;`;
+
+            try {
+                const res = await fetch("https://overpass-api.de/api/interpreter", {
                     method: "POST",
-                    body: "data=" + encodeURIComponent(q)
-                }});
-                const data = await resp.json();
-                const parsed = [];
-                (data.elements || []).forEach(el => {{
-                    if (el.type === "way" && Array.isArray(el.geometry) && el.geometry.length >= 2) {{
-                        const rName = (el.tags && (el.tags["name:mn"] || el.tags.name)) ? (el.tags["name:mn"] || el.tags.name) : "Нэргүй туслах зам";
-                        parsed.push({{
+                    body: "data=" + encodeURIComponent(overpassQuery)
+                });
+                const json = await res.json();
+                const roads = [];
+                const signals = [];
+                const namesSet = new Set();
+
+                (json.elements || []).forEach(el => {
+                    if (el.type === "way" && Array.isArray(el.geometry) && el.geometry.length >= 2) {
+                        const rName = (el.tags && (el.tags["name:mn"] || el.tags.name))
+                            ? (el.tags["name:mn"] || el.tags.name)
+                            : "Бодит авто зам";
+                        if (rName !== "Бодит авто зам") namesSet.add(rName);
+                        roads.push({
                             id: el.id,
                             name: rName,
-                            highway: (el.tags && el.tags.highway) || "secondary",
-                            coords: el.geometry.map(g => [g.lat, g.lon]),
-                            rule: "two_way",
-                            selected: false
-                        }});
-                    }}
-                }});
-                if (parsed.length > 0) {{
-                    realWays = parsed.slice(0, 220);
-                    populateRoadNames();
-                    applyRules();
-                    spawnVehicles();
-                    alertPill.textContent = "🟢 Бодит " + realWays.length + " зам татагдлаа";
-                }}
-            }} catch (e) {{
-                // Fallback сүлжээ хэвээр ажиллана
-                alertPill.textContent = "🟢 Сүлжээ идэвхтэй (" + realWays.length + " зам)";
-            }}
-        }}
+                            lanes: inferLaneCount(el.tags || {}),
+                            onewayOsm: !!(el.tags && el.tags.oneway === "yes"),
+                            coords: el.geometry.map(pt => [pt.lat, pt.lon]),
+                            policy: "two_way_lanes",
+                            highlighted: false
+                        });
+                    } else if (el.type === "node" && typeof el.lat === "number" && typeof el.lon === "number") {
+                        signals.push({
+                            id: el.id || signals.length,
+                            lat: el.lat,
+                            lon: el.lon,
+                            kind: (el.tags && el.tags.highway) || "traffic_signals",
+                            phaseOffset: ((el.id || signals.length) % 10) * 0.65
+                        });
+                    }
+                });
 
-        function distPtSeg(px, py, x1, y1, x2, y2) {{
+                if (roads.length > 0) {
+                    osmRoads = roads.slice(0, 260);
+                    crosswalks = signals.slice(0, 140);
+
+                    suggestionsList.innerHTML = "";
+                    const defOpt = document.createElement("option");
+                    defOpt.value = "Бүх харагдах авто зам";
+                    suggestionsList.appendChild(defOpt);
+                    Array.from(namesSet).sort().forEach(nm => {
+                        const opt = document.createElement("option");
+                        opt.value = nm;
+                        suggestionsList.appendChild(opt);
+                    });
+
+                    applyPolicies();
+                    rebuildAgents();
+                    statusBadge.textContent = "🟢 " + osmRoads.length + " бодит зам | " + crosswalks.length + " гарц/дохио";
+                } else {
+                    statusBadge.textContent = "⚠️ Энэ харагдах хүрээнд авто зам олдсонгүй (Зоомыг өөрчилнө үү)";
+                }
+            } catch (err) {
+                statusBadge.textContent = "⚠️ OSM сервер түр саатлаа — 'Зам татах' товч дарна уу";
+            }
+        }
+
+        function pointSegDist(px, py, x1, y1, x2, y2) {
             const dx = x2 - x1, dy = y2 - y1;
             const l2 = dx * dx + dy * dy;
             let t = l2 === 0 ? 0 : ((px - x1) * dx + (py - y1) * dy) / l2;
             t = Math.max(0, Math.min(1, t));
             return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
-        }}
+        }
 
-        function applyRules() {{
-            const rule = ruleSel.value;
-            const q = (selectedRoadName || "").trim().toLowerCase();
-            const pinScr = pinnedPoints.map(ll => toScreen(ll.lat, ll.lng));
+        function applyPolicies() {
+            const pol = flowPolicySel.value;
+            const q = (selectedRoadQuery || "").trim().toLowerCase();
+            const pinPx = routePins.map(ll => map.latLngToContainerPoint(ll));
 
-            realWays.forEach(w => {{
-                let match = false;
-                if (pinScr.length >= 2) {{
-                    for (let p = 0; p < pinScr.length - 1; p++) {{
-                        for (let c = 0; c < w.coords.length; c++) {{
-                            const wp = toScreen(w.coords[c][0], w.coords[c][1]);
-                            if (distPtSeg(wp.x, wp.y, pinScr[p].x, pinScr[p].y, pinScr[p + 1].x, pinScr[p + 1].y) < 28) {{
-                                match = true;
+            osmRoads.forEach(r => {
+                let matched = false;
+                if (pinPx.length >= 2) {
+                    for (let p = 0; p < pinPx.length - 1; p++) {
+                        for (let c = 0; c < r.coords.length; c++) {
+                            const cp = map.latLngToContainerPoint(r.coords[c]);
+                            if (pointSegDist(cp.x, cp.y, pinPx[p].x, pinPx[p].y, pinPx[p + 1].x, pinPx[p + 1].y) < 28) {
+                                matched = true;
                                 break;
-                            }}
-                        }}
-                        if (match) break;
-                    }}
-                }} else if (q && !q.includes("бүх харагдах")) {{
-                    match = w.name.toLowerCase().includes(q);
-                }}
+                            }
+                        }
+                        if (matched) break;
+                    }
+                } else if (q && !q.includes("бүх харагдах")) {
+                    matched = r.name.toLowerCase().includes(q);
+                }
 
-                w.selected = match;
-                if (match) {{
-                    w.rule = rule;
-                }} else if (pinScr.length < 2 && (!q || q.includes("бүх харагдах"))) {{
-                    w.rule = rule;
-                }} else {{
-                    w.rule = "two_way";
-                }}
-            }});
-        }}
+                r.highlighted = matched;
+                if (matched) {
+                    r.policy = pol;
+                } else if (pinPx.length < 2 && (!q || q.includes("бүх харагдах"))) {
+                    r.policy = pol;
+                } else {
+                    r.policy = "two_way_lanes";
+                }
+            });
+        }
 
-        function spawnVehicles() {{
-            const total = Number(carSlider.value);
-            carLbl.textContent = total;
+        function rebuildAgents() {
+            const count = Number(vehSlider.value);
+            vehTotalLbl.textContent = count;
             vehicles = [];
-            if (realWays.length === 0) return;
+            if (!osmRoads.length) return;
 
-            const selPool = realWays.filter(w => w.selected);
-            const mainPool = realWays.filter(w => ["trunk", "primary", "secondary"].includes(w.highway));
-            const basePool = mainPool.length ? mainPool : realWays;
+            const hiRoads = osmRoads.filter(r => r.highlighted);
+            const pool = hiRoads.length > 0 ? hiRoads : osmRoads;
 
-            for (let i = 0; i < total; i++) {{
-                const way = (selPool.length && i % 2 === 0) ? selPool[i % selPool.length] : basePool[i % basePool.length];
-                let dir = (i % 2 === 0) ? 1 : -1;
-                if (way.rule === "oneway_dir1") dir = 1;
-                else if (way.rule === "oneway_dir2") dir = -1;
+            for (let i = 0; i < count; i++) {
+                const road = (hiRoads.length > 0 && i % 2 === 0)
+                    ? hiRoads[i % hiRoads.length]
+                    : pool[i % pool.length];
 
-                const isBus = (i % 9 === 0);
-                const spd = isBus ? 0.42 : (0.55 + Math.random() * 0.25);
-                vehicles.push({{
-                    way: way,
-                    segIdx: Math.floor(Math.random() * (way.coords.length - 1)),
+                const isOneWay = road.onewayOsm || road.policy === "oneway_forward" || road.policy === "oneway_reverse";
+                let dir = 1;
+                if (road.policy === "oneway_reverse") {
+                    dir = -1;
+                } else if (!isOneWay) {
+                    dir = (i % 2 === 0) ? 1 : -1;
+                }
+
+                const lanes = road.lanes || 2;
+                const laneSlot = i % lanes;
+                const isBus = (i % 9 === 0) && lanes >= 3;
+                const spd = isBus ? 0.42 : (0.56 + (laneSlot * 0.06) + Math.random() * 0.14);
+
+                vehicles.push({
+                    road: road,
+                    segIdx: Math.floor(Math.random() * (road.coords.length - 1)),
                     t: Math.random(),
                     dir: dir,
+                    laneSlot: laneSlot,
+                    lanesTotal: lanes,
                     isBus: isBus,
-                    curSpeed: spd,
-                    baseSpeed: spd,
-                    stopped: false
-                }});
-            }}
-        }}
+                    vSpeed: spd,
+                    maxVSpeed: spd,
+                    stopped: false,
+                    stopSecAccum: 0
+                });
+            }
+        }
 
-        function drawRoads() {{
-            realWays.forEach(w => {{
-                const isOneWay = w.rule.startsWith("oneway");
-                let col = "#38bdf8";
-                let lw = (w.highway === "trunk" || w.highway === "primary") ? 3.5 : 2.2;
-                let op = 0.42;
+        function drawRealRoadsAndSignals() {
+            osmRoads.forEach(r => {
+                const is1Way = r.onewayOsm || r.policy === "oneway_forward" || r.policy === "oneway_reverse";
+                let strokeColor = "#2563eb";
+                let baseWidth = r.lanes >= 4 ? 4.5 : (r.lanes === 3 ? 3.5 : 2.6);
+                let alpha = 0.45;
 
-                if (w.selected) {{
-                    col = "#f97316";
-                    lw = 6.2;
-                    op = 0.88;
-                }} else if (isOneWay) {{
-                    col = "#10b981";
-                    lw = 4.5;
-                    op = 0.75;
-                }} else if (w.rule === "lane_blocked") {{
-                    col = "#ef4444";
-                    lw = 4.5;
-                    op = 0.75;
-                }}
+                if (r.highlighted) {
+                    strokeColor = "#f97316";
+                    baseWidth = 6.5;
+                    alpha = 0.90;
+                } else if (is1Way) {
+                    strokeColor = "#10b981";
+                    baseWidth = 4.2;
+                    alpha = 0.78;
+                } else if (r.policy === "lane_closed") {
+                    strokeColor = "#ef4444";
+                    baseWidth = 4.2;
+                    alpha = 0.78;
+                }
 
                 ctx.save();
-                ctx.strokeStyle = col;
-                ctx.globalAlpha = op;
-                ctx.lineWidth = lw;
+                ctx.strokeStyle = strokeColor;
+                ctx.globalAlpha = alpha;
+                ctx.lineWidth = baseWidth;
                 ctx.lineCap = "round";
                 ctx.lineJoin = "round";
                 ctx.beginPath();
-                w.coords.forEach((c, idx) => {{
-                    const pt = toScreen(c[0], c[1]);
-                    if (idx === 0) ctx.moveTo(pt.x, pt.y);
-                    else ctx.lineTo(pt.x, pt.y);
-                }});
+                r.coords.forEach((pt, idx) => {
+                    const sp = map.latLngToContainerPoint(pt);
+                    if (idx === 0) ctx.moveTo(sp.x, sp.y);
+                    else ctx.lineTo(sp.x, sp.y);
+                });
                 ctx.stroke();
 
-                if ((w.selected || isOneWay) && w.coords.length >= 2) {{
-                    const mid = Math.floor((w.coords.length - 1) / 2);
-                    const p1 = toScreen(w.coords[mid][0], w.coords[mid][1]);
-                    const p2 = toScreen(w.coords[mid + 1][0], w.coords[mid + 1][1]);
+                if (r.lanes >= 4 && r.coords.length >= 2) {
+                    ctx.strokeStyle = "rgba(254, 240, 138, 0.45)";
+                    ctx.lineWidth = 1;
+                    ctx.setLineDash([4, 5]);
+                    ctx.beginPath();
+                    r.coords.forEach((pt, idx) => {
+                        const sp = map.latLngToContainerPoint(pt);
+                        if (idx === 0) ctx.moveTo(sp.x, sp.y);
+                        else ctx.lineTo(sp.x, sp.y);
+                    });
+                    ctx.stroke();
+                    ctx.setLineDash([]);
+                }
+
+                if ((r.highlighted || is1Way) && r.coords.length >= 2) {
+                    const mid = Math.floor((r.coords.length - 1) / 2);
+                    const p1 = map.latLngToContainerPoint(r.coords[mid]);
+                    const p2 = map.latLngToContainerPoint(r.coords[mid + 1]);
                     let ang = Math.atan2(p2.y - p1.y, p2.x - p1.x);
-                    if (w.rule === "oneway_dir2") ang += Math.PI;
+                    if (r.policy === "oneway_reverse") ang += Math.PI;
                     ctx.globalAlpha = 0.95;
                     ctx.translate((p1.x + p2.x) / 2, (p1.y + p2.y) / 2);
                     ctx.rotate(ang);
@@ -675,311 +711,362 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
                     ctx.beginPath();
                     ctx.moveTo(6, 0); ctx.lineTo(-3.5, -3.5); ctx.lineTo(-3.5, 3.5);
                     ctx.closePath(); ctx.fill();
-                }}
+                }
                 ctx.restore();
-            }});
+            });
 
-            if (pinnedPoints.length >= 2) {{
+            const sigMode = signalModeSel.value;
+            crosswalks.forEach(cw => {
+                const pt = map.latLngToContainerPoint([cw.lat, cw.lon]);
+                const cycle = Math.sin(simTick * 0.03 + cw.phaseOffset);
+                const isRed = sigMode === "green_wave" ? (cycle < -0.75) : (cycle < 0.05);
+
+                ctx.save();
+                ctx.beginPath();
+                ctx.arc(pt.x, pt.y, cw.kind === "traffic_signals" ? 4.5 : 3.2, 0, Math.PI * 2);
+                ctx.fillStyle = isRed ? "#ef4444" : "#22c55e";
+                ctx.fill();
+                ctx.lineWidth = 1;
+                ctx.strokeStyle = "#ffffff";
+                ctx.stroke();
+                ctx.restore();
+            });
+
+            if (routePins.length >= 2) {
                 ctx.save();
                 ctx.strokeStyle = "#fb923c";
                 ctx.lineWidth = 2.5;
                 ctx.setLineDash([5, 5]);
                 ctx.beginPath();
-                pinnedPoints.forEach((ll, idx) => {{
-                    const pt = toScreen(ll.lat, ll.lng);
+                routePins.forEach((ll, idx) => {
+                    const pt = map.latLngToContainerPoint(ll);
                     if (idx === 0) ctx.moveTo(pt.x, pt.y);
                     else ctx.lineTo(pt.x, pt.y);
-                }});
+                });
                 ctx.stroke();
                 ctx.restore();
-            }}
-        }}
+            }
+        }
 
-        function getCarPose(v) {{
-            const i = Math.max(0, Math.min(v.way.coords.length - 2, v.segIdx));
-            const p1 = toScreen(v.way.coords[i][0], v.way.coords[i][1]);
-            const p2 = toScreen(v.way.coords[i + 1][0], v.way.coords[i + 1][1]);
+        function computeVehiclePose(v) {
+            const idx = Math.max(0, Math.min(v.road.coords.length - 2, v.segIdx));
+            const p1 = map.latLngToContainerPoint(v.road.coords[idx]);
+            const p2 = map.latLngToContainerPoint(v.road.coords[idx + 1]);
             const dx = p2.x - p1.x, dy = p2.y - p1.y;
             const segLen = Math.hypot(dx, dy) || 1;
             let angle = Math.atan2(dy, dx);
             if (v.dir < 0) angle += Math.PI;
+
             const perp = angle + Math.PI / 2;
-            return {{
-                x: p1.x + dx * v.t + Math.cos(perp) * 2.4,
-                y: p1.y + dy * v.t + Math.sin(perp) * 2.4,
+            const isOneWay = v.road.onewayOsm || v.road.policy === "oneway_forward" || v.road.policy === "oneway_reverse";
+            let lateralPx = 2.0;
+            if (isOneWay) {
+                const centeredSlot = v.laneSlot - (v.lanesTotal - 1) / 2;
+                lateralPx = centeredSlot * 2.3;
+            } else {
+                const halfLanes = Math.max(1, Math.floor(v.lanesTotal / 2));
+                const subSlot = (v.laneSlot % halfLanes) + 0.5;
+                lateralPx = subSlot * 2.2;
+            }
+
+            return {
+                x: p1.x + dx * v.t + Math.cos(perp) * lateralPx,
+                y: p1.y + dy * v.t + Math.sin(perp) * lateralPx,
                 angle: angle,
                 segLen: segLen
-            }};
-        }}
+            };
+        }
 
-        function drawCar(pose, isBus, stopped, selWay) {{
+        function drawAgent(pose, isBus, stopped, highlighted) {
             ctx.save();
             ctx.translate(pose.x, pose.y);
             ctx.rotate(pose.angle);
-            const L = isBus ? 8.2 : 5.4;
-            const W = isBus ? 3.2 : 2.6;
-            ctx.fillStyle = isBus ? "#f59e0b" : (selWay ? "#fb923c" : "#1d4ed8");
+            const L = isBus ? 7.8 : 5.2;
+            const W = isBus ? 3.0 : 2.4;
+
+            ctx.fillStyle = isBus ? "#f59e0b" : (highlighted ? "#fb923c" : "#0ea5e9");
             ctx.fillRect(-L / 2, -W / 2, L, W);
-            ctx.fillStyle = "#e2e8f0";
-            ctx.fillRect(-L * 0.1, -W * 0.3, L * 0.32, W * 0.6);
-            if (stopped) {{
+
+            ctx.fillStyle = "#f8fafc";
+            ctx.fillRect(-L * 0.1, -W * 0.28, L * 0.3, W * 0.56);
+
+            if (stopped) {
                 ctx.fillStyle = "#ef4444";
                 ctx.fillRect(-L / 2 - 0.8, -W * 0.35, 1.0, W * 0.7);
-            }}
+            }
             ctx.restore();
-        }}
+        }
 
-        function stepSim() {{
-            tick++;
+        function tickSimulation() {
+            simTick++;
             ctx.clearRect(0, 0, canvas.width, canvas.height);
-            drawRoads();
+            drawRealRoadsAndSignals();
             if (!vehicles.length) return;
 
-            const env = envSel.value;
-            const envFactor = env === "slippery" ? 0.72 : (env === "rush_hour" ? 0.82 : 1.0);
-            const greenPhase = Math.sin(tick * 0.025) > 0;
+            const sigMode = signalModeSel.value;
+            const poses = vehicles.map(v => computeVehiclePose(v));
+            let speedSum = 0;
+            let stoppedCount = 0;
+            let totalStopSec = 0;
 
-            const poses = vehicles.map(v => getCarPose(v));
-            let speedSum = 0, stoppedCount = 0;
-
-            for (let i = 0; i < vehicles.length; i++) {{
-                const v = vehicles[i], p = poses[i], rule = v.way.rule;
+            for (let i = 0; i < vehicles.length; i++) {
+                const v = vehicles[i];
+                const p = poses[i];
+                const pol = v.road.policy;
                 let blocked = false;
 
-                for (let j = 0; j < vehicles.length; j++) {{
+                for (let j = 0; j < vehicles.length; j++) {
                     if (i === j) continue;
                     const o = vehicles[j];
-                    if (v.way.id === o.way.id && v.dir === o.dir) {{
+                    if (v.road.id === o.road.id && v.dir === o.dir && v.laneSlot === o.laneSlot) {
                         const op = poses[j];
                         const dx = op.x - p.x, dy = op.y - p.y;
                         const dist = Math.hypot(dx, dy);
-                        const dot = dx * Math.cos(p.angle) + dy * Math.sin(p.angle);
-                        if (dot > 0 && dist < (v.isBus ? 11.5 : 8.8)) {{
+                        const fwd = dx * Math.cos(p.angle) + dy * Math.sin(p.angle);
+                        if (fwd > 0 && dist < (v.isBus ? 11.0 : 8.5)) {
                             blocked = true;
                             break;
-                        }}
-                    }}
-                }}
+                        }
+                    }
+                }
 
-                if (!blocked && ((v.dir > 0 && v.t > 0.86) || (v.dir < 0 && v.t < 0.14))) {{
-                    const isEW = Math.abs(Math.cos(p.angle)) > Math.abs(Math.sin(p.angle));
-                    if (((isEW && !greenPhase) || (!isEW && greenPhase)) && ((v.way.id + i) % 3 === 0)) {{
-                        blocked = true;
-                    }}
-                }}
+                if (!blocked) {
+                    for (let k = 0; k < crosswalks.length; k++) {
+                        const cw = crosswalks[k];
+                        const cp = map.latLngToContainerPoint([cw.lat, cw.lon]);
+                        const dist = Math.hypot(cp.x - p.x, cp.y - p.y);
+                        const fwd = (cp.x - p.x) * Math.cos(p.angle) + (cp.y - p.y) * Math.sin(p.angle);
+                        if (fwd > 2 && dist < 13) {
+                            const wave = Math.sin(simTick * 0.03 + cw.phaseOffset);
+                            const redLight = sigMode === "green_wave"
+                                ? (wave < -0.82)
+                                : (sigMode === "ped_heavy" ? (wave < 0.35) : (wave < 0.05));
+                            if (redLight && ((cw.id + i) % 2 === 0)) {
+                                blocked = true;
+                                break;
+                            }
+                        }
+                    }
+                }
 
-                if (!blocked && rule === "lane_blocked" && v.t > 0.4 && v.t < 0.65) {{
-                    blocked = (tick % 3 !== 0);
-                }}
+                if (!blocked && pol === "lane_closed" && v.t > 0.35 && v.t < 0.65 && v.laneSlot === 0) {
+                    blocked = (simTick % 3 !== 0);
+                }
 
-                let ruleFactor = 1.0;
-                if (rule.startsWith("oneway")) ruleFactor = 1.26;
-                else if (rule === "no_left_turn") ruleFactor = 1.16;
-                else if (rule === "lane_blocked") ruleFactor = 0.62;
+                const laneBonus = v.lanesTotal >= 4 ? 1.12 : (v.lanesTotal === 3 ? 1.05 : 1.0);
+                let polMult = 1.0;
+                if (pol.startsWith("oneway")) polMult = 1.24;
+                else if (pol === "no_left_turn") polMult = 1.15;
+                else if (pol === "lane_closed") polMult = 0.68;
 
-                if (blocked) {{
-                    v.curSpeed = Math.max(0, v.curSpeed - 0.08);
+                if (blocked) {
+                    v.vSpeed = Math.max(0, v.vSpeed - 0.08);
                     v.stopped = true;
+                    v.stopSecAccum += 0.06;
                     stoppedCount++;
-                }} else {{
-                    v.curSpeed = Math.min(v.baseSpeed * envFactor * ruleFactor, v.curSpeed + 0.03);
+                } else {
+                    const targetSpd = v.maxVSpeed * laneBonus * polMult;
+                    v.vSpeed = Math.min(targetSpd, v.vSpeed + 0.03);
                     v.stopped = false;
-                }}
+                }
 
-                v.t += (v.curSpeed / Math.max(12, p.segLen)) * v.dir;
-                if (v.t >= 1) {{
+                totalStopSec += v.stopSecAccum;
+                v.t += (v.vSpeed / Math.max(12, p.segLen)) * v.dir;
+
+                if (v.t >= 1) {
                     v.t = 0;
                     v.segIdx++;
-                    if (v.segIdx >= v.way.coords.length - 1) v.segIdx = 0;
-                }} else if (v.t <= 0) {{
+                    if (v.segIdx >= v.road.coords.length - 1) v.segIdx = 0;
+                } else if (v.t <= 0) {
                     v.t = 1;
                     v.segIdx--;
-                    if (v.segIdx < 0) v.segIdx = v.way.coords.length - 2;
-                }}
+                    if (v.segIdx < 0) v.segIdx = v.road.coords.length - 2;
+                }
 
-                speedSum += v.curSpeed;
-                drawCar(p, v.isBus, v.stopped, v.way.selected);
-            }}
+                speedSum += v.vSpeed;
+                drawAgent(p, v.isBus, v.stopped, v.road.highlighted);
+            }
 
-            const BASE_SPEED = 25.0, BASE_CONGEST = 26, BASE_RISK = 52;
-            const curSpeed = Math.max(6.5, Math.min(54.0, ((speedSum / vehicles.length) / 0.56) * BASE_SPEED));
-            const speedDelta = curSpeed - BASE_SPEED;
+            const BASE_SPEED = 25.0;
+            const BASE_STOP_SEC = 14.0;
+            const BASE_RISK = 52;
+
+            const avgSpeedKmh = Math.max(6.0, Math.min(55.0, ((speedSum / vehicles.length) / 0.58) * BASE_SPEED));
+            const speedDelta = avgSpeedKmh - BASE_SPEED;
+
             const congestPct = Math.min(95, Math.round((stoppedCount / vehicles.length) * 100));
-            const congestDelta = congestPct - BASE_CONGEST;
+            const avgStopSec = Math.max(2.0, Math.min(95.0, (totalStopSec / vehicles.length) * (sigMode === "ped_heavy" ? 1.45 : (sigMode === "green_wave" ? 0.65 : 1.0))));
+            const stopDelta = avgStopSec - BASE_STOP_SEC;
 
-            const activeRule = ruleSel.value;
-            let riskScore = BASE_RISK + (vehicles.length - 90) * 0.14 + (congestPct - BASE_CONGEST) * 0.42;
-            if (activeRule.startsWith("oneway")) riskScore -= 14;
-            if (activeRule === "no_left_turn") riskScore -= 11;
-            if (activeRule === "lane_blocked") riskScore += 18;
-            if (env === "slippery") riskScore += 16;
-            riskScore = Math.max(12, Math.min(100, Math.round(riskScore)));
-            const riskDelta = riskScore - BASE_RISK;
+            const activePol = flowPolicySelect.value;
+            let riskIdx = BASE_RISK + (vehicles.length - 100) * 0.12 + (congestPct - 25) * 0.40;
+            if (activePol.startsWith("oneway")) riskIdx -= 14;
+            if (activePol === "no_left_turn") riskIdx -= 10;
+            if (activePol === "lane_closed") riskIdx += 18;
+            if (sigMode === "ped_heavy") riskIdx += 8;
+            if (sigMode === "green_wave") riskIdx -= 6;
+            riskIdx = Math.max(12, Math.min(100, Math.round(riskIdx)));
+            const riskDelta = riskIdx - BASE_RISK;
 
-            const sEl = document.getElementById("kpiAvgSpeed");
-            const sdEl = document.getElementById("kpiSpeedDelta");
-            sEl.textContent = curSpeed.toFixed(1) + " км/ц";
-            if (speedDelta > 0.5) {{
-                sEl.style.color = "#34d399";
+            const spEl = document.getElementById("outSpeed");
+            const sdEl = document.getElementById("outSpeedDiff");
+            spEl.textContent = avgSpeedKmh.toFixed(1) + " км/ц";
+            if (speedDelta > 0.5) {
+                spEl.style.color = "#34d399";
                 sdEl.textContent = "▲ +" + speedDelta.toFixed(1) + " км/ц нэмэгдсэн";
-                sdEl.className = "m-diff good";
-            }} else if (speedDelta < -0.5) {{
-                sEl.style.color = "#f87171";
+                sdEl.className = "k-sub pos";
+            } else if (speedDelta < -0.5) {
+                spEl.style.color = "#f87171";
                 sdEl.textContent = "▼ " + speedDelta.toFixed(1) + " км/ц хасагдсан";
-                sdEl.className = "m-diff bad";
-            }} else {{
-                sEl.style.color = "#38bdf8";
+                sdEl.className = "k-sub neg";
+            } else {
+                spEl.style.color = "#38bdf8";
                 sdEl.textContent = "● Суурь хурд: 25.0 км/ц";
-                sdEl.className = "m-diff flat";
-            }}
+                sdEl.className = "k-sub neu";
+            }
 
-            const cEl = document.getElementById("kpiCongest");
-            const cdEl = document.getElementById("kpiCongestDelta");
-            cEl.textContent = congestPct + "%";
-            if (congestDelta < -3) {{
-                cEl.style.color = "#34d399";
-                cdEl.textContent = "▼ " + Math.abs(congestDelta) + "% сийрэгжсэн";
-                cdEl.className = "m-diff good";
-            }} else if (congestDelta > 3) {{
-                cEl.style.color = "#f87171";
-                cdEl.textContent = "▲ +" + congestDelta + "% түгжрэл ихэссэн";
-                cdEl.className = "m-diff bad";
-            }} else {{
-                cEl.style.color = "#fbbf24";
-                cdEl.textContent = "● Зогссон: " + stoppedCount + " т/х";
-                cdEl.className = "m-diff flat";
-            }}
+            const stEl = document.getElementById("outStopTime");
+            const stdEl = document.getElementById("outStopDiff");
+            stEl.textContent = avgStopSec.toFixed(1) + " сек";
+            stEl.style.color = avgStopSec > 25 ? "#f87171" : (avgStopSec < 10 ? "#34d399" : "#fbbf24");
+            stdEl.textContent = (stopDelta >= 0 ? "+" : "") + stopDelta.toFixed(1) + "с | Түгжрэл: " + congestPct + "%";
+            stdEl.className = "k-sub " + (stopDelta < -1.5 ? "pos" : (stopDelta > 2.0 ? "neg" : "neu"));
 
-            const rEl = document.getElementById("kpiAccRisk");
-            const rdEl = document.getElementById("kpiRiskDelta");
-            const rLbl = riskScore >= 70 ? "ИХ ЭРСДЭЛ" : (riskScore <= 42 ? "БАГА ЭРСДЭЛ" : "ДУНД");
-            rEl.textContent = rLbl + " (" + riskScore + ")";
-            if (riskDelta < -3) {{
-                rEl.style.color = "#34d399";
-                rdEl.textContent = "▼ Эрсдэл " + Math.abs(riskDelta) + " нэгжээр БАГА";
-                rdEl.className = "m-diff good";
-            }} else if (riskDelta > 3) {{
-                rEl.style.color = "#f87171";
-                rdEl.textContent = "▲ Эрсдэл +" + riskDelta + " нэгжээр ИХ";
-                rdEl.className = "m-diff bad";
-            }} else {{
-                rEl.style.color = "#38bdf8";
-                rdEl.textContent = "● Эрсдэл хэвийн";
-                rdEl.className = "m-diff flat";
-            }}
+            const rkEl = document.getElementById("outRisk");
+            const rkdEl = document.getElementById("outRiskDiff");
+            const rkLbl = riskIdx >= 70 ? "ИХ ЭРСДЭЛ" : (riskIdx <= 42 ? "БАГА ЭРСДЭЛ" : "ДУНД");
+            rkEl.textContent = rkLbl + " (" + riskIdx + ")";
+            if (riskDelta < -3) {
+                rkEl.style.color = "#34d399";
+                rkdEl.textContent = "▼ Эрсдэл " + Math.abs(riskDelta) + " нэгжээр БАГАССАН";
+                rkdEl.className = "k-sub pos";
+            } else if (riskDelta > 3) {
+                rkEl.style.color = "#f87171";
+                rkdEl.textContent = "▲ Эрсдэл +" + riskDelta + " нэгжээр ИХЭССЭН";
+                rkdEl.className = "k-sub neg";
+            } else {
+                rkEl.style.color = "#38bdf8";
+                rkdEl.textContent = "● Эрсдэл хэвийн түвшинд";
+                rkdEl.className = "k-sub neu";
+            }
 
-            document.getElementById("kpiFlowRate").textContent = Math.round(curSpeed * vehicles.length * 1.15).toLocaleString() + " т/ц";
-            const confEl = document.getElementById("kpiConflictInfo");
-            if (congestPct >= 50 || riskScore >= 72) {{
+            document.getElementById("outThroughput").textContent = Math.round(avgSpeedKmh * vehicles.length * 1.1).toLocaleString() + " т/ц";
+            const confEl = document.getElementById("outConflict");
+            if (congestPct >= 50 || riskIdx >= 72) {
                 confEl.textContent = "⚠️ Огтлолцол аюултай";
-                confEl.className = "m-diff bad";
-                alertPill.textContent = "🚨 АНХААР: Түгжрэл/эрсдэл өндөр (" + congestPct + "%)";
-                alertPill.classList.add("danger");
-                mapBox.classList.add("danger-border");
-                triggerBeep();
-            }} else if (congestPct <= 20 && riskScore <= 44) {{
+                confEl.className = "k-sub neg";
+                statusBadge.textContent = "🚨 АНХААР: Гарц/уулзварын саатал өндөр (" + congestPct + "%)";
+                statusBadge.classList.add("warn");
+                mapFrame.classList.add("alert-state");
+                playSignalBeep();
+            } else if (congestPct <= 20 && riskIdx <= 44) {
                 confEl.textContent = "✅ Сийрэг, аюулгүй";
-                confEl.className = "m-diff good";
-                alertPill.textContent = "✅ Урсгал сийрэгжиж, эрсдэл буурлаа";
-                alertPill.classList.remove("danger");
-                mapBox.classList.remove("danger-border");
-            }} else {{
+                confEl.className = "k-sub pos";
+                statusBadge.textContent = "✅ Урсгал жигдэрч, зогсох хугацаа буурлаа";
+                statusBadge.classList.remove("warn");
+                mapFrame.classList.remove("alert-state");
+            } else {
                 confEl.textContent = "Огтлолцол хэвийн";
-                confEl.className = "m-diff flat";
-                alertPill.textContent = "🟢 " + realWays.length + " зам хянагдаж байна";
-                alertPill.classList.remove("danger");
-                mapBox.classList.remove("danger-border");
-            }}
-        }}
+                confEl.className = "k-sub neu";
+                statusBadge.textContent = "🟢 " + osmRoads.length + " бодит зам | " + crosswalks.length + " гарц/дохио";
+                statusBadge.classList.remove("warn");
+                mapFrame.classList.remove("alert-state");
+            }
+        }
 
-        if (map) {{
-            map.on("click", function(e) {{
-                if (!pinMode) return;
-                pinnedPoints.push(e.latlng);
-                const idx = pinnedPoints.length;
-                const mk = L.circleMarker(e.latlng, {{
-                    radius: 6, color: "#fff", weight: 2, fillColor: "#ea580c", fillOpacity: 1
-                }}).addTo(map);
-                mk.bindTooltip("Цэг #" + idx, {{ permanent: true, direction: "top", offset: [0, -6] }});
-                pinMarkers.push(mk);
-                pinBtn.textContent = "📍 Олон цэг холбох (" + idx + ")";
-                if (idx >= 2) {{
-                    pinHint.textContent = "✅ " + idx + " цэг холбогдлоо! Дүрс/урсгал горимоо сонгоно уу.";
-                    applyRules();
-                    spawnVehicles();
-                }}
-            }});
-        }}
+        map.on("click", function(e) {
+            if (!pinActive) return;
+            routePins.push(e.latlng);
+            const idx = routePins.length;
+            const mk = L.circleMarker(e.latlng, {
+                radius: 6, color: "#fff", weight: 2, fillColor: "#ea580c", fillOpacity: 1
+            }).addTo(map);
+            mk.bindTooltip("Цэг #" + idx, { permanent: true, direction: "top", offset: [0, -6] });
+            pinLayerMarkers.push(mk);
+            pinBtn.textContent = "📍 Олон цэг холбох (" + idx + ")";
+            if (idx >= 2) {
+                pinTipBox.textContent = "✅ " + idx + " цэг холбогдлоо! Урсгал чиглэл/эргэлтийн горимоо сонгоно уу.";
+                applyPolicies();
+                rebuildAgents();
+            }
+        });
 
-        pinBtn.addEventListener("click", function() {{
-            pinMode = !pinMode;
-            this.classList.toggle("active-pin", pinMode);
-            pinHint.textContent = pinMode ? "🖱️ Зам дагуу 4–5+ цэг товшино уу..." : "💡 Цэг хатгах горим түр зогслоо.";
-        }});
+        pinBtn.addEventListener("click", function() {
+            pinActive = !pinActive;
+            this.classList.toggle("pin-active", pinActive);
+            pinTipBox.textContent = pinActive ? "🖱️ Зам дагуу 4–5+ цэг товшино уу..." : "💡 Цэг хатгах горим түр зогслоо.";
+        });
 
-        document.getElementById("btnClearPins").addEventListener("click", function() {{
-            pinnedPoints = [];
-            if (map) pinMarkers.forEach(m => map.removeLayer(m));
-            pinMarkers = [];
+        document.getElementById("btnWipePins").addEventListener("click", function() {
+            routePins = [];
+            pinLayerMarkers.forEach(m => map.removeLayer(m));
+            pinLayerMarkers = [];
             pinBtn.textContent = "📍 Олон цэг холбох (0)";
-            pinHint.textContent = "💡 'Олон цэг холбох' товч дараад зураг дээр 4–5+ цэг товшино уу";
-            applyRules();
-            spawnVehicles();
-        }});
+            pinTipBox.textContent = "💡 'Олон цэг холбох' товч дараад газрын зураг дээр 4–5+ цэг товшино уу";
+            applyPolicies();
+            rebuildAgents();
+        });
 
-        searchBox.addEventListener("change", function() {{
-            selectedRoadName = this.value;
-            applyRules();
-            if (map) {{
-                const matched = realWays.filter(w => w.selected);
-                if (matched.length) map.fitBounds(L.latLngBounds(matched.flatMap(w => w.coords)), {{ padding: [50, 50], maxZoom: 16 }});
-            }}
-            spawnVehicles();
-        }});
+        filterInput.addEventListener("change", function() {
+            selectedRoadQuery = this.value;
+            applyPolicies();
+            const hi = osmRoads.filter(r => r.highlighted);
+            if (hi.length > 0) {
+                map.fitBounds(L.latLngBounds(hi.flatMap(r => r.coords)), { padding: [50, 50], maxZoom: 16 });
+            }
+            rebuildAgents();
+        });
 
-        ruleSel.addEventListener("change", () => {{ applyRules(); spawnVehicles(); }});
+        flowPolicySel.addEventListener("change", () => { applyPolicies(); rebuildAgents(); });
+        signalModeSel.addEventListener("change", rebuildAgents);
 
-        function updateCars(v) {{
-            const c = Math.max(20, Math.min(220, Number(v)));
-            carSlider.value = c;
-            carLbl.textContent = c;
-            spawnVehicles();
-        }}
+        function updateVehCount(val) {
+            const c = Math.max(20, Math.min(240, Number(val)));
+            vehSlider.value = c;
+            vehTotalLbl.textContent = c;
+            rebuildAgents();
+        }
 
-        document.getElementById("btnMinusCars").addEventListener("click", () => updateCars(Number(carSlider.value) - 15));
-        document.getElementById("btnPlusCars").addEventListener("click", () => updateCars(Number(carSlider.value) + 15));
-        carSlider.addEventListener("input", () => updateCars(carSlider.value));
-        envSel.addEventListener("change", spawnVehicles);
+        document.getElementById("btnDec15").addEventListener("click", () => updateVehCount(Number(vehSlider.value) - 15));
+        document.getElementById("btnInc15").addEventListener("click", () => updateVehCount(Number(vehSlider.value) + 15));
+        vehSlider.addEventListener("input", () => updateVehCount(vehSlider.value));
 
-        document.getElementById("btnPauseSim").addEventListener("click", function() {{
-            running = !running;
-            this.textContent = running ? "⏸ Зогсоох" : "▶️ Үргэлжлүүлэх";
-        }});
+        document.getElementById("btnPause").addEventListener("click", function() {
+            isRunning = !isRunning;
+            this.textContent = isRunning ? "⏸ Зогсоох" : "▶️ Үргэлжлүүлэх";
+        });
 
-        soundBtn.addEventListener("click", function() {{
-            soundOn = !soundOn;
-            this.textContent = soundOn ? "🔊 Сигнаал: Асаалттай" : "🔇 Сигнаал";
-            this.className = soundOn ? "sound-on" : "sound-off";
-            if (soundOn) triggerBeep();
-        }});
+        alarmBtn.addEventListener("click", function() {
+            alarmEnabled = !alarmEnabled;
+            this.textContent = alarmEnabled ? "🔊 Сигнаал: Асаалттай" : "🔇 Сигнаал";
+            this.className = alarmEnabled ? "sig-on" : "sig-off";
+            if (alarmEnabled) playSignalBeep();
+        });
 
-        document.getElementById("btnReloadOsm").addEventListener("click", fetchOsmRoads);
+        document.getElementById("btnFetchRoads").addEventListener("click", loadRealOsmNetwork);
 
-        function animate() {{
-            if (running) stepSim();
-            requestAnimationFrame(animate);
-        }}
+        function renderLoop() {
+            if (isRunning) tickSimulation();
+            requestAnimationFrame(renderLoop);
+        }
 
-        applyRules();
-        spawnVehicles();
-        fetchOsmRoads();
-        animate();
-    }})();
+        loadRealOsmNetwork();
+        renderLoop();
+    })();
     </script>
     </body>
     </html>
     """
-    components.html(sim_html, height=625)
+
+    final_html = (
+        sim_template
+        .replace("__LAT__", str(c_lat))
+        .replace("__LON__", str(c_lon))
+        .replace("__ZOOM__", str(c_zoom))
+        .replace("__AREA__", str(ub_area))
+        .replace("__ACC_COUNT__", f"{ub_acc_count:,}")
+    )
+    components.html(final_html, height=630)
 
 
 def _render_weather_and_live_traffic(ub_acc_count: int = 0):
@@ -1081,11 +1168,59 @@ def _build_dashboard_context(reg_df: pd.DataFrame, summary_rows: dict, categorie
     ub = summary_rows.get("Улаанбаатар", {"accidents": 0, "deaths": 0, "injured": 0})
     loc = summary_rows.get("Орон нутаг", {"accidents": 0, "deaths": 0, "injured": 0})
 
+    top_regions_death = reg_df.sort_values("Нас барсан", ascending=False)[
+        ["Бүс нутаг", "Төрөл", "Осолд бүртгэгдсэн", "Нас барсан", "Гэмтсэн"]
+    ].head(8).to_dict(orient="records")
+
+    top_regions_acc = reg_df.sort_values("Осолд бүртгэгдсэн", ascending=False)[
+        ["Бүс нутаг", "Төрөл", "Осолд бүртгэгдсэн", "Нас барсан", "Гэмтсэн"]
+    ].head(8).to_dict(orient="records")
+
+    cause_df = categories.get("Шалтгаан", pd.DataFrame())
+    top_causes = (
+        cause_df.sort_values("Улсын дүн", ascending=False)[["Хэсэг", "Ангилал", "Улаанбаатар", "Орон нутаг", "Улсын дүн"]]
+        .head(10)
+        .to_dict(orient="records")
+        if not cause_df.empty else []
+    )
+
+    shape_df = categories.get("Хэлбэр", pd.DataFrame())
+    top_shapes = (
+        shape_df.sort_values("Улсын дүн", ascending=False)[["Ангилал", "Улаанбаатар", "Орон нутаг", "Улсын дүн"]]
+        .head(8)
+        .to_dict(orient="records")
+        if not shape_df.empty else []
+    )
+
+    veh_df = categories.get("ТХ төрөл", pd.DataFrame())
+    top_veh = (
+        veh_df.sort_values("Улсын дүн", ascending=False)[["Ангилал", "Улаанбаатар", "Орон нутаг", "Улсын дүн"]]
+        .head(7)
+        .to_dict(orient="records")
+        if not veh_df.empty else []
+    )
+
+    dow_df = categories.get("Гараг", pd.DataFrame())
+    dow_records = dow_df[["Ангилал", "Улаанбаатар", "Орон нутаг", "Улсын дүн"]].to_dict(orient="records") if not dow_df.empty else []
+
+    hr_df = categories.get("Цаг", pd.DataFrame())
+    peak_hours = (
+        hr_df.sort_values("Улсын дүн", ascending=False)[["Цаг", "Улаанбаатар", "Орон нутаг", "Улсын дүн"]]
+        .head(5)
+        .to_dict(orient="records")
+        if not hr_df.empty else []
+    )
+
     payload = {
         "period": period_label,
         "summary": {"Улс": nat, "Улаанбаатар": ub, "Орон нутаг": loc},
-        "top_regions_by_deaths": reg_df.sort_values("Нас барсан", ascending=False)[["Бүс нутаг", "Төрөл", "Осолд бүртгэгдсэн", "Нас барсан", "Гэмтсэн"]].head(8).to_dict(orient="records"),
-        "top_regions_by_accidents": reg_df.sort_values("Осолд бүртгэгдсэн", ascending=False)[["Бүс нутаг", "Төрөл", "Осолд бүртгэгдсэн", "Нас барсан", "Гэмтсэн"]].head(8).to_dict(orient="records"),
+        "top_regions_by_deaths": top_regions_death,
+        "top_regions_by_accidents": top_regions_acc,
+        "top_causes": top_causes,
+        "top_shapes": top_shapes,
+        "top_vehicle_types": top_veh,
+        "by_day_of_week": dow_records,
+        "peak_hours": peak_hours,
     }
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
@@ -1265,3 +1400,8 @@ def render_accident_dashboard():
 
     st.divider()
     _render_ai_assistant_section(reg_df, summary_rows, categories, period_label)
+
+
+if __name__ == "__main__":
+    st.set_page_config(page_title="Зам тээврийн осол & Симуляц", layout="wide")
+    render_accident_dashboard()

@@ -166,11 +166,275 @@ def _fetch_all_regions_weather() -> dict:
     return {}
 
 
-def _render_weather_and_live_traffic():
-    with st.expander("🌤️ Цаг агаарын аюултай үзэгдлийн сэрэмжлүүлэг & 🚦 УБ замын хөдөлгөөн (Бодит цаг)", expanded=True):
+def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0):
+    """Улаанбаатарын гол гудамж, уулзваруудын урсгал чиглэл өөрчлөх Микро симуляц (HTML5 Canvas)."""
+    sim_html = f"""
+    <div style="
+        background: #0f172a;
+        color: #e2e8f0;
+        border-radius: 10px;
+        border: 1px solid rgba(56, 189, 248, 0.45);
+        padding: 10px;
+        font-family: system-ui, -apple-system, sans-serif;
+    ">
+        <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; justify-content:space-between; margin-bottom:8px;">
+            <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+                <label style="font-size:12px; color:#94a3b8;">Горим:</label>
+                <select id="simMode" style="background:#1e293b; color:#f8fafc; border:1px solid #334155; border-radius:6px; padding:4px 8px; font-size:12px;">
+                    <option value="normal">Хэвийн (2 чиг)</option>
+                    <option value="oneway_corridor">Гол гудамж 1 чиг</option>
+                    <option value="no_left_turn">Зүүн эргэлт хориглох</option>
+                    <option value="heavy_surge">Ачаалал өсөлт (x1.5)</option>
+                </select>
+                <button id="toggleSimBtn" style="background:#0284c7; color:#fff; border:none; border-radius:6px; padding:4px 10px; font-size:12px; cursor:pointer;">Түр зогсоох</button>
+                <button id="resetSimBtn" style="background:#334155; color:#fff; border:none; border-radius:6px; padding:4px 10px; font-size:12px; cursor:pointer;">Дахин эхлүүлэх</button>
+            </div>
+            <div style="font-size:11px; color:#38bdf8;">
+                Бүс: <b>{ub_area}</b> | Осол (дата): <b>{ub_acc_count:,}</b>
+            </div>
+        </div>
+
+        <canvas id="microTrafficCanvas" width="760" height="230" style="width:100%; height:230px; background:#111827; border-radius:8px; display:block;"></canvas>
+
+        <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; margin-top:8px; text-align:center;">
+            <div style="background:#1e293b; border-radius:6px; padding:6px;">
+                <div style="font-size:11px; color:#94a3b8;">Дундаж хурд</div>
+                <div id="avgSpeedVal" style="font-size:14px; font-weight:700; color:#34d399;">-- км/ц</div>
+            </div>
+            <div style="background:#1e293b; border-radius:6px; padding:6px;">
+                <div style="font-size:11px; color:#94a3b8;">Саатал / Түгжрэл</div>
+                <div id="delayVal" style="font-size:14px; font-weight:700; color:#fbbf24;">--%</div>
+            </div>
+            <div style="background:#1e293b; border-radius:6px; padding:6px;">
+                <div style="font-size:11px; color:#94a3b8;">Мөргөлдөх эрсдэл</div>
+                <div id="riskVal" style="font-size:14px; font-weight:700; color:#f87171;">--</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    (function() {{
+        const canvas = document.getElementById("microTrafficCanvas");
+        const ctx = canvas.getContext("2d");
+        const modeSel = document.getElementById("simMode");
+        const toggleBtn = document.getElementById("toggleSimBtn");
+        const resetBtn = document.getElementById("resetSimBtn");
+        const avgSpeedEl = document.getElementById("avgSpeedVal");
+        const delayEl = document.getElementById("delayVal");
+        const riskEl = document.getElementById("riskVal");
+
+        let running = true;
+        let tick = 0;
+        let vehicles = [];
+
+        const hRoadY = 115;
+        const vRoadX1 = 250;
+        const vRoadX2 = 520;
+
+        function initVehicles() {{
+            vehicles = [];
+            const count = modeSel.value === "heavy_surge" ? 42 : 28;
+            for (let i = 0; i < count; i++) {{
+                const isHoriz = i % 2 === 0;
+                let dir = 1;
+                if (modeSel.value === "oneway_corridor") {{
+                    dir = 1;
+                }} else {{
+                    dir = i % 4 < 2 ? 1 : -1;
+                }}
+                if (isHoriz) {{
+                    vehicles.push({{
+                        axis: "h",
+                        dir: dir,
+                        x: Math.random() * canvas.width,
+                        y: dir > 0 ? hRoadY - 14 : hRoadY + 14,
+                        speed: 1.6 + Math.random() * 1.1,
+                        baseSpeed: 2.1,
+                        turning: false,
+                        color: i % 7 === 0 ? "#f59e0b" : "#38bdf8"
+                    }});
+                }} else {{
+                    const vx = i % 4 === 1 ? vRoadX1 : vRoadX2;
+                    vehicles.push({{
+                        axis: "v",
+                        dir: dir,
+                        x: dir > 0 ? vx - 14 : vx + 14,
+                        y: Math.random() * canvas.height,
+                        speed: 1.5 + Math.random() * 1.0,
+                        baseSpeed: 2.0,
+                        turning: false,
+                        color: i % 8 === 0 ? "#a78bfa" : "#34d399"
+                    }});
+                }}
+            }}
+        }}
+
+        function drawRoads() {{
+            ctx.fillStyle = "#1f2937";
+            // Хэвтээ гол гудамж (Энхтайваны өргөн чөлөө / Нарны зам загвар)
+            ctx.fillRect(0, hRoadY - 26, canvas.width, 52);
+            // Босоо гол гудамжууд (Бага тойруу / Чингисийн өргөн чөлөө загвар)
+            ctx.fillRect(vRoadX1 - 26, 0, 52, canvas.height);
+            ctx.fillRect(vRoadX2 - 26, 0, 52, canvas.height);
+
+            // Төв тусгаарлах зураас
+            ctx.strokeStyle = "#fbbf24";
+            ctx.lineWidth = 1.5;
+            ctx.setLineDash([8, 8]);
+            ctx.beginPath();
+            ctx.moveTo(0, hRoadY);
+            ctx.lineTo(canvas.width, hRoadY);
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.moveTo(vRoadX1, 0);
+            ctx.lineTo(vRoadX1, canvas.height);
+            ctx.moveTo(vRoadX2, 0);
+            ctx.lineTo(vRoadX2, canvas.height);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Гэрлэн дохионы төлөв (уулзвар 1 ба 2)
+            const greenHoriz = Math.sin(tick * 0.03) > 0;
+            ctx.fillStyle = greenHoriz ? "#22c55e" : "#ef4444";
+            ctx.beginPath();
+            ctx.arc(vRoadX1 - 34, hRoadY - 34, 5, 0, Math.PI * 2);
+            ctx.arc(vRoadX2 - 34, hRoadY - 34, 5, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = !greenHoriz ? "#22c55e" : "#ef4444";
+            ctx.beginPath();
+            ctx.arc(vRoadX1 + 34, hRoadY - 34, 5, 0, Math.PI * 2);
+            ctx.arc(vRoadX2 + 34, hRoadY - 34, 5, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Урсгал чиглэлийн тэмдэглэгээ
+            ctx.fillStyle = "#e2e8f0";
+            ctx.font = "11px sans-serif";
+            const modeLabel = modeSel.value === "oneway_corridor"
+                ? "1 ЧИГИЙН УРСГАЛ (->)"
+                : (modeSel.value === "no_left_turn" ? "ЗҮҮН ЭРГЭЛТ ХОРИГЛОСОН" : "2 ЧИГИЙН УРСГАЛ (<->)");
+            ctx.fillText(modeLabel, 12, 20);
+        }}
+
+        function stepSimulation() {{
+            tick++;
+            const greenHoriz = Math.sin(tick * 0.03) > 0;
+            const allowLeftTurn = modeSel.value !== "no_left_turn";
+            let speedSum = 0;
+            let stoppedCount = 0;
+
+            for (let i = 0; i < vehicles.length; i++) {{
+                const v = vehicles[i];
+                let blocked = false;
+
+                // Урд талын машинтай зай барих
+                for (let j = 0; j < vehicles.length; j++) {{
+                    if (i === j) continue;
+                    const o = vehicles[j];
+                    if (v.axis === o.axis && v.dir === o.dir) {{
+                        if (v.axis === "h") {{
+                            const dx = (o.x - v.x) * v.dir;
+                            if (dx > 0 && dx < 24 && Math.abs(o.y - v.y) < 8) {{
+                                blocked = true;
+                                break;
+                            }}
+                        }} else {{
+                            const dy = (o.y - v.y) * v.dir;
+                            if (dy > 0 && dy < 24 && Math.abs(o.x - v.x) < 8) {{
+                                blocked = true;
+                                break;
+                            }}
+                        }}
+                    }}
+                }}
+
+                // Гэрлэн дохио шалгах
+                if (!blocked) {{
+                    if (v.axis === "h" && !greenHoriz) {{
+                        const nearX1 = v.dir > 0 && v.x > vRoadX1 - 42 && v.x < vRoadX1 - 28;
+                        const nearX2 = v.dir > 0 && v.x > vRoadX2 - 42 && v.x < vRoadX2 - 28;
+                        const nearX1b = v.dir < 0 && v.x < vRoadX1 + 42 && v.x > vRoadX1 + 28;
+                        const nearX2b = v.dir < 0 && v.x < vRoadX2 + 42 && v.x > vRoadX2 + 28;
+                        if (nearX1 || nearX2 || nearX1b || nearX2b) blocked = true;
+                    }} else if (v.axis === "v" && greenHoriz) {{
+                        const nearY1 = v.dir > 0 && v.y > hRoadY - 42 && v.y < hRoadY - 28;
+                        const nearY2 = v.dir < 0 && v.y < hRoadY + 42 && v.y > hRoadY + 28;
+                        if (nearY1 || nearY2) blocked = true;
+                    }}
+                }}
+
+                if (blocked) {{
+                    v.speed = Math.max(0, v.speed - 0.35);
+                    stoppedCount++;
+                }} else {{
+                    const boost = modeSel.value === "oneway_corridor" ? 1.25 : 1.0;
+                    v.speed = Math.min(v.baseSpeed * boost, v.speed + 0.15);
+                }}
+
+                if (v.axis === "h") {{
+                    v.x += v.speed * v.dir;
+                    // Зүүн эргэх туршилт
+                    if (allowLeftTurn && !blocked && Math.abs(v.x - vRoadX1) < 3 && Math.random() < 0.015) {{
+                        v.axis = "v";
+                        v.dir = -1;
+                        v.x = vRoadX1 + 14;
+                    }}
+                    if (v.x > canvas.width + 15) v.x = -15;
+                    if (v.x < -15) v.x = canvas.width + 15;
+                }} else {{
+                    v.y += v.speed * v.dir;
+                    if (v.y > canvas.height + 15) v.y = -15;
+                    if (v.y < -15) v.y = canvas.height + 15;
+                }}
+
+                speedSum += v.speed;
+
+                // Машин зурах
+                ctx.fillStyle = v.color;
+                ctx.beginPath();
+                ctx.arc(v.x, v.y, 5, 0, Math.PI * 2);
+                ctx.fill();
+            }}
+
+            const meanRaw = speedSum / Math.max(1, vehicles.length);
+            const kmh = Math.max(6, Math.min(48, (meanRaw / 2.2) * 28));
+            const delayPct = Math.min(95, Math.round((stoppedCount / Math.max(1, vehicles.length)) * 100));
+            const riskLabel = delayPct > 55 ? "ӨНДӨР" : (delayPct > 30 ? "ДУНД" : "БАГА");
+
+            avgSpeedEl.textContent = kmh.toFixed(1) + " км/ц";
+            delayEl.textContent = delayPct + "%";
+            riskEl.textContent = riskLabel;
+        }}
+
+        function loop() {{
+            if (running) {{
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                drawRoads();
+                stepSimulation();
+            }}
+            requestAnimationFrame(loop);
+        }}
+
+        modeSel.addEventListener("change", initVehicles);
+        toggleBtn.addEventListener("click", function() {{
+            running = !running;
+            toggleBtn.textContent = running ? "Түр зогсоох" : "Үргэлжлүүлэх";
+        }});
+        resetBtn.addEventListener("click", initVehicles);
+
+        initVehicles();
+        loop();
+    }})();
+    </script>
+    """
+    components.html(sim_html, height=345)
+
+
+def _render_weather_and_live_traffic(ub_acc_count: int = 0):
+    with st.expander("🌤️ Цаг агаарын аюултай үзэгдлийн сэрэмжлүүлэг & 🚦 УБ замын хөдөлгөөний микро симуляц", expanded=True):
         all_weather = _fetch_all_regions_weather()
 
-        # Улсын хэмжээнд одоо цас/шуургатай болон цаашид аюултай болох бүс нутгуудыг шүүх
         now_danger = []
         future_danger = []
         for reg_name, w_obj in all_weather.items():
@@ -201,7 +465,6 @@ def _render_weather_and_live_traffic():
                     future_danger.append(f"**{reg_name}** ({d_times[idx][5:]}: хэт хүйтэн {dmin:.0f}°C)")
                     break
 
-        # 1. Цас орж буй болон цаашид аюултай болох анхааруулах цонх
         a_col1, a_col2 = st.columns(2)
         with a_col1:
             if now_danger:
@@ -214,8 +477,7 @@ def _render_weather_and_live_traffic():
             else:
                 st.info("📅 **Ойрын 5 хоногт:** Их хэмжээний цас, шуурганы аюултай үзэгдэл хүлээгдэхгүй байна.")
 
-        # 2. Компакт 2 багана: Зүүн талд Цаг агаар, Баруун талд Бодит цагийн замын хөдөлгөөн
-        w_col, t_col = st.columns([1.0, 1.2])
+        w_col, t_col = st.columns([0.95, 1.35])
 
         with w_col:
             region_names = ["Улаанбаатар"] + sorted([k for k in REGION_COORDS.keys() if k != "Улаанбаатар"])
@@ -254,35 +516,9 @@ def _render_weather_and_live_traffic():
                 st.info("Цаг агаарын мэдээлэл ачаалж байна...")
 
         with t_col:
-            ub_area = st.selectbox("УБ замын хөдөлгөөний бүс (Бодит цаг):", list(UB_DISTRICTS_COORDS.keys()), key="ub_traffic_zone")
-            t_lat, t_lon, t_zoom = UB_DISTRICTS_COORDS[ub_area]
-
-            # Yandex Maps бодит цагийн замын ачаалал (l=map,trf) + хуруугаар чөлөөтэй гүйлгэх (touch-action)
-            yandex_traffic_url = f"https://yandex.com/map-widget/v1/?ll={t_lon}%2C{t_lat}&z={t_zoom}&l=map%2Ctrf"
-            components.html(
-                f"""
-                <div style="
-                    width: 100%;
-                    height: 270px;
-                    border-radius: 10px;
-                    overflow: hidden;
-                    border: 1px solid rgba(56, 189, 248, 0.45);
-                    touch-action: pan-x pan-y pinch-zoom;
-                    -webkit-overflow-scrolling: touch;
-                ">
-                    <iframe
-                        src="{yandex_traffic_url}"
-                        width="100%"
-                        height="270"
-                        frameborder="0"
-                        allowfullscreen="true"
-                        style="border:0; display:block; touch-action: auto; pointer-events: auto;">
-                    </iframe>
-                </div>
-                """,
-                height=276,
-            )
-            st.caption("🟢 Ногоон: Чөлөөтэй | 🟡 Шар: Дунд | 🔴 Улаан: Түгжрэлтэй (Хуруугаар чирч хөдөлгөнө)")
+            ub_area = st.selectbox("УБ замын хөдөлгөөний туршилтын бүс:", list(UB_DISTRICTS_COORDS.keys()), key="ub_traffic_zone")
+            _render_ub_micro_traffic_sim(ub_area, ub_acc_count=ub_acc_count)
+            st.caption("🚗 Горимыг сольж урсгал чиглэл өөрчлөхөд дундаж хурд, саатал болон мөргөлдөх эрсдэл хэрхэн өөрчлөгдөхийг бодитоор туршина.")
 
 
 def _build_dashboard_context(reg_df: pd.DataFrame, summary_rows: dict, categories: dict, period_label: str) -> str:
@@ -789,8 +1025,8 @@ def render_accident_dashboard():
     ub_share = (ub["accidents"] / nat["accidents"] * 100) if nat["accidents"] else 0.0
     k4.metric("Нийслэлийн ослын эзлэх хувь", f"{ub_share:.1f}%", f"Нас баралтын орон нутгийн хувь: {(loc['deaths']/nat['deaths']*100 if nat['deaths'] else 0):.1f}%")
 
-    # 2. Компакт цаг агаарын сэрэмжлүүлэг & УБ бодит цагийн хөдөлгөөн
-    _render_weather_and_live_traffic()
+    # 2. Компакт цаг агаарын сэрэмжлүүлэг & УБ микро симуляц
+    _render_weather_and_live_traffic(ub_acc_count=int(ub.get("accidents", 0)))
 
     st.divider()
 

@@ -181,7 +181,6 @@ def _fetch_all_regions_weather() -> dict:
 
 def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_risk_penalty: int = 0):
     c_lat, c_lon, c_zoom = UB_DISTRICTS_COORDS.get(ub_area, (47.9173, 106.8825, 16))
-    tomtom_key = _get_secret_or_env("TOMTOM_API_KEY")
 
     sim_template = """
     <!DOCTYPE html>
@@ -225,7 +224,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 color: #ffffff;
                 border-color: #38bdf8;
             }
-            .style-btn.trf-on {
+            .style-btn.yandex-on {
                 background: #dc2626;
                 color: #ffffff;
                 border-color: #f87171;
@@ -320,6 +319,14 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 top: 0; left: 0;
                 width: 100%; height: 100%;
                 z-index: 1;
+            }
+            #yandexLiveFrame {
+                position: absolute;
+                top: 0; left: 0;
+                width: 100%; height: 100%;
+                border: 0;
+                z-index: 500;
+                display: none;
             }
             .hint-pill {
                 position: absolute;
@@ -455,7 +462,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             <div class="map-style-group">
                 <button id="btnMapStreet" class="style-btn active">🗺️ Гудамж</button>
                 <button id="btnMapSatellite" class="style-btn">🛰️ Бодит дээрээс</button>
-                <button id="btnTrafficLayer" class="style-btn trf-on">🚦 TomTom Түгжрэл</button>
+                <button id="btnYandexLive" class="style-btn">🚦 Бодит цагийн түгжрэл (Yandex)</button>
                 <button id="btnToggleMon" class="style-btn active">🎯 Хөдөлгөөн цонх</button>
             </div>
             <div style="color:#38bdf8; font-size:11px;">
@@ -521,12 +528,13 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
 
         <div id="mapStage">
             <div id="realMapContainer"></div>
-            <div id="hintPill" class="hint-pill">🚦 TomTom бодит цагийн түгжрэл ачаалж байна...</div>
+            <iframe id="yandexLiveFrame" src="" allowfullscreen="true"></iframe>
+            <div id="hintPill" class="hint-pill">📍 Газрын зураг дээр уулзвар товшоод туршина • '🚦 Бодит цагийн түгжрэл (Yandex)' дарж шууд түгжрэл харна</div>
 
             <div id="radiusStatsCard">
                 <div><b>Радиус анализ:</b> <span id="stRadLbl">150м</span></div>
-                <div>Бодит хурд: <b id="stZoneSpeed">-- км/ц</b></div>
-                <div>Чөлөөтэй хурд: <b id="stFreeSpeed">-- км/ц</b></div>
+                <div>Тооцоолсон хурд: <b id="stZoneSpeed">15.5 км/ц</b></div>
+                <div>Гол / Туслах зам: <b id="stRoadCounts">2 / 3</b></div>
                 <div>Гарц / Зөрчил: <b id="stCrossCount">4 / 32</b></div>
             </div>
 
@@ -546,20 +554,20 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             <div class="cmp-card">
                 <div class="cmp-header">📋 Өмнөх нөхцөл (Суурь)</div>
                 <ul class="cmp-list">
-                    <li><span class="lbl">Хөдөлгөөний эрчим:</span><span id="baseVolEl" class="val">-- т/ц</span></li>
-                    <li><span class="lbl">Хэсгийн бодит хурд:</span><span id="baseSpdEl" class="val">-- км/ц</span></li>
-                    <li><span class="lbl">Гарц/дохио хүлээлт:</span><span id="baseWaitEl" class="val">-- сек</span></li>
-                    <li><span class="lbl">Ослын эрсдэл:</span><span id="baseRiskEl" class="val" style="color:#fbbf24;">-- / 100</span></li>
+                    <li><span class="lbl">Хөдөлгөөний эрчим:</span><span id="baseVolEl" class="val">1,209 т/ц</span></li>
+                    <li><span class="lbl">Хэсгийн суурь хурд:</span><span id="baseSpdEl" class="val">15.5 км/ц</span></li>
+                    <li><span class="lbl">Гарц/дохио хүлээлт:</span><span id="baseWaitEl" class="val">28.0 сек</span></li>
+                    <li><span class="lbl">Ослын эрсдэл:</span><span id="baseRiskEl" class="val" style="color:#fbbf24;">66 / 100</span></li>
                 </ul>
             </div>
 
             <div class="cmp-card after">
                 <div class="cmp-header">🚀 Туршилтын дараах өөрчлөлт</div>
                 <ul class="cmp-list">
-                    <li><span class="lbl">Шинэ эрчим:</span><span id="resVol" class="neu">-- т/ц</span></li>
-                    <li><span class="lbl">Шинэ хурд:</span><span id="resSpd" class="neu">-- км/ц</span></li>
-                    <li><span class="lbl">Шинэ хүлээлт:</span><span id="resWait" class="neu">-- сек</span></li>
-                    <li><span class="lbl">Шинэ эрсдэл:</span><span id="resRisk" class="neu">-- / 100</span></li>
+                    <li><span class="lbl">Шинэ эрчим:</span><span id="resVol" class="neu">1,209 т/ц (0%)</span></li>
+                    <li><span class="lbl">Шинэ хурд:</span><span id="resSpd" class="neu">15.5 км/ц (0.0)</span></li>
+                    <li><span class="lbl">Шинэ хүлээлт:</span><span id="resWait" class="neu">28.0 сек (0.0с)</span></li>
+                    <li><span class="lbl">Шинэ эрсдэл:</span><span id="resRisk" class="neu">66 / 100 (0)</span></li>
                 </ul>
             </div>
         </div>
@@ -570,7 +578,6 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
         const LAT = __LAT__;
         const LON = __LON__;
         const ZOOM = __ZOOM__;
-        const TOMTOM_KEY = "__TOMTOM_KEY__";
         const WEATHER_PENALTY = __WEATHER_PENALTY__;
 
         const map = L.map("realMapContainer", {
@@ -591,20 +598,10 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
         });
         streetLayer.addTo(map);
 
-        // TomTom-ийн бодит цагийн түгжрэлийн давхарга (relative0 ба absolute зэрэг дэмжинэ)
-        let tomtomFlowLayer = null;
-        if (TOMTOM_KEY && TOMTOM_KEY.length > 8) {
-            tomtomFlowLayer = L.tileLayer(
-                "https://api.tomtom.com/traffic/map/4/tile/flow/relative0/{z}/{x}/{y}.png?tileSize=256&thickness=8&key=" + TOMTOM_KEY,
-                { maxZoom: 19, opacity: 0.85, zIndex: 350 }
-            );
-            tomtomFlowLayer.addTo(map);
-        }
-
-        let trafficLayerOn = true;
         const btnStreet = document.getElementById("btnMapStreet");
         const btnSat = document.getElementById("btnMapSatellite");
-        const btnTrf = document.getElementById("btnTrafficLayer");
+        const btnYandex = document.getElementById("btnYandexLive");
+        const yandexFrame = document.getElementById("yandexLiveFrame");
         const btnToggleMon = document.getElementById("btnToggleMon");
         const monBox = document.getElementById("cornerRadiusMonitor");
         const monCanvas = document.getElementById("radiusRoadCanvas");
@@ -618,29 +615,37 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
         resizeMon();
         window.addEventListener("resize", resizeMon);
 
-        btnStreet.addEventListener("click", function() {
-            this.classList.add("active");
-            btnSat.classList.remove("active");
-            if (map.hasLayer(satelliteLayer)) map.removeLayer(satelliteLayer);
-            if (!map.hasLayer(streetLayer)) streetLayer.addTo(map);
-        });
+        function showLeaflet(isSat) {
+            yandexFrame.style.display = "none";
+            btnYandex.classList.remove("yandex-on");
+            if (isSat) {
+                btnSat.classList.add("active");
+                btnStreet.classList.remove("active");
+                if (map.hasLayer(streetLayer)) map.removeLayer(streetLayer);
+                if (!map.hasLayer(satelliteLayer)) satelliteLayer.addTo(map);
+            } else {
+                btnStreet.classList.add("active");
+                btnSat.classList.remove("active");
+                if (map.hasLayer(satelliteLayer)) map.removeLayer(satelliteLayer);
+                if (!map.hasLayer(streetLayer)) streetLayer.addTo(map);
+            }
+        }
 
-        btnSat.addEventListener("click", function() {
-            this.classList.add("active");
-            btnStreet.classList.remove("active");
-            if (map.hasLayer(streetLayer)) map.removeLayer(streetLayer);
-            if (!map.hasLayer(satelliteLayer)) satelliteLayer.addTo(map);
-        });
+        btnStreet.addEventListener("click", () => showLeaflet(false));
+        btnSat.addEventListener("click", () => showLeaflet(true));
 
-        btnTrf.addEventListener("click", function() {
-            trafficLayerOn = !trafficLayerOn;
-            this.classList.toggle("trf-on", trafficLayerOn);
-            if (tomtomFlowLayer) {
-                if (trafficLayerOn) {
-                    if (!map.hasLayer(tomtomFlowLayer)) tomtomFlowLayer.addTo(map);
-                } else {
-                    if (map.hasLayer(tomtomFlowLayer)) map.removeLayer(tomtomFlowLayer);
-                }
+        // API түлхүүргүй Yandex Maps бодит цагийн түгжрэлийн виджет (l=map,trf)
+        btnYandex.addEventListener("click", function() {
+            const isOn = this.classList.toggle("yandex-on");
+            if (isOn) {
+                btnStreet.classList.remove("active");
+                btnSat.classList.remove("active");
+                const c = map.getCenter();
+                const z = map.getZoom();
+                yandexFrame.src = `https://yandex.com/map-widget/v1/?ll=${c.lng.toFixed(5)}%2C${c.lat.toFixed(5)}&z=${z}&l=map%2Ctrf`;
+                yandexFrame.style.display = "block";
+            } else {
+                showLeaflet(false);
             }
         });
 
@@ -660,6 +665,16 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             btnToggleMon.classList.remove("active");
         });
 
+        const UB_CORRIDORS = [
+            { name: "Энхтайваны өргөн чөлөө", lat: 47.9178, lon: 106.9120, spd: 13.5, major: 2, minor: 4, cross: 5 },
+            { name: "Баруун 4 зам", lat: 47.9173, lon: 106.8825, spd: 12.0, major: 2, minor: 4, cross: 6 },
+            { name: "Зүүн 4 зам", lat: 47.9176, lon: 106.9565, spd: 14.0, major: 2, minor: 3, cross: 4 },
+            { name: "Нарны зам", lat: 47.9102, lon: 106.9185, spd: 14.5, major: 2, minor: 2, cross: 4 },
+            { name: "Чингисийн өргөн чөлөө", lat: 47.9060, lon: 106.9182, spd: 18.0, major: 2, minor: 3, cross: 4 },
+            { name: "Бага тойруу", lat: 47.9225, lon: 106.9150, spd: 17.5, major: 2, minor: 4, cross: 5 },
+            { name: "Их тойруу", lat: 47.9275, lon: 106.9115, spd: 26.5, major: 2, minor: 3, cross: 4 }
+        ];
+
         const radiusSel = document.getElementById("radiusSelect");
         const dirSel = document.getElementById("dirModeSelect");
         const laneValEl = document.getElementById("laneCountVal");
@@ -676,9 +691,9 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
         let redCursorMarker = null;
         let radiusCircle = null;
 
-        let zoneSpeedKmh = 22.0;
-        let freeFlowSpeedKmh = 40.0;
+        let zoneSpeedKmh = 15.5;
         let activeMainWays = [];
+        let minorWaysCount = 3;
         let crossingsCount = 4;
         let queueCars = [];
         let running = true;
@@ -709,73 +724,37 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             } catch (e) {}
         }
 
-        // TomTom Flow Segment Data API-аас яг тухайн цэгийн бодит цагийн хурд болон замын нэрийг татах
-        async function fetchTomTomPointLive(lat, lon) {
+        function computePointMetrics(lat, lon) {
             const radMeters = Number(radiusSel.value);
+            const radScale = radMeters / 150.0;
+
+            let best = UB_CORRIDORS[0], bestD = Infinity;
+            UB_CORRIDORS.forEach(c => {
+                const d = Math.hypot(c.lat - lat, c.lon - lon);
+                if (d < bestD) { bestD = d; best = c; }
+            });
+
+            const hr = new Date().getHours();
+            const isPeak = (hr >= 8 && hr <= 10) || (hr >= 17 && hr <= 20);
+            const timeFactor = isPeak ? 0.85 : 1.08;
+
+            const areaName = bestD < 0.015 ? best.name : ("УБ хэсэг (" + lat.toFixed(4) + ")");
+            zoneSpeedKmh = Math.max(8.0, Math.min(42.0, Number((best.spd * timeFactor).toFixed(1))));
+            const majorCnt = bestD < 0.015 ? best.major : 2;
+            minorWaysCount = Math.max(1, Math.round(best.minor * radScale));
+            crossingsCount = Math.max(1, Math.round(best.cross * radScale));
+
+            liveAreaLabel.textContent = areaName;
             document.getElementById("stRadLbl").textContent = radMeters + "м";
+            document.getElementById("stZoneSpeed").textContent = zoneSpeedKmh.toFixed(1) + " км/ц";
+            document.getElementById("stRoadCounts").textContent = majorCnt + " / " + minorWaysCount;
+            monTitle.textContent = "🎯 " + areaName + " (" + radMeters + "м)";
 
-            if (!TOMTOM_KEY || TOMTOM_KEY.length < 8) {
-                hintPill.textContent = "⚠️ TOMTOM_API_KEY олдсонгүй — Secrets дээр түлхүүрээ шалгана уу";
-                return;
-            }
-
-            try {
-                const url = `https://api.tomtom.com/traffic/services/4/flowSegmentData/absolute/10/json?point=${lat.toFixed(6)},${lon.toFixed(6)}&unit=KMPH&key=${TOMTOM_KEY}`;
-                const resp = await fetch(url);
-                const data = await resp.json();
-
-                if (data && data.flowSegmentData) {
-                    const f = data.flowSegmentData;
-                    zoneSpeedKmh = Number(f.currentSpeed) || 22.0;
-                    freeFlowSpeedKmh = Number(f.freeFlowSpeed) || 40.0;
-
-                    document.getElementById("stZoneSpeed").textContent = zoneSpeedKmh.toFixed(1) + " км/ц";
-                    document.getElementById("stFreeSpeed").textContent = freeFlowSpeedKmh.toFixed(1) + " км/ц";
-
-                    const ratio = zoneSpeedKmh / Math.max(1, freeFlowSpeedKmh);
-                    const stateTxt = ratio < 0.45 ? "🔴 ИХ ТҮГЖРЭЛ" : (ratio < 0.72 ? "🟠 ДУНД АЧААЛАЛ" : "🟢 ЧӨЛӨӨТЭЙ");
-                    hintPill.textContent = `✅ TomTom Live: ${stateTxt} • Одоогийн хурд: ${zoneSpeedKmh.toFixed(1)} км/ц (Чөлөөтэй: ${freeFlowSpeedKmh.toFixed(0)} км/ц)`;
-
-                    // TomTom-оос тухайн замын бодит координатын сегмент ирсэн бол ашиглана
-                    if (f.coordinates && Array.isArray(f.coordinates.coordinate) && f.coordinates.coordinate.length >= 2) {
-                        const segPts = f.coordinates.coordinate.map(c => ({ lat: c.latitude, lng: c.longitude }));
-                        const d = (radMeters / 111320) * 0.90;
-                        activeMainWays = [
-                            { id: 1, coords: segPts },
-                            { id: 2, coords: [{ lat: lat - d * 0.85, lng: lon }, { lat: lat + d * 0.85, lng: lon }] }
-                        ];
-                    }
-                } else {
-                    hintPill.textContent = "ℹ️ Энэ цэг дээр замын хөдөлгөөний өгөгдөл олдсонгүй — гол зам дээр товшино уу";
-                }
-            } catch (err) {
-                hintPill.textContent = "⚠️ TomTom API холболт шалгаж байна...";
-            }
-
-            // TomTom Reverse Geocoding-оор яг тухайн гудамж/уулзварын нэрийг авах
-            try {
-                const geoUrl = `https://api.tomtom.com/search/2/reverseGeocode/${lat.toFixed(6)},${lon.toFixed(6)}.json?key=${TOMTOM_KEY}&language=mn-MN`;
-                const gResp = await fetch(geoUrl);
-                const gData = await gResp.json();
-                if (gData && Array.isArray(gData.addresses) && gData.addresses.length > 0) {
-                    const addr = gData.addresses[0].address || {};
-                    const stName = addr.streetName || addr.municipalitySubdivision || addr.municipality || "Улаанбаатар";
-                    liveAreaLabel.textContent = stName;
-                    monTitle.textContent = "🎯 " + stName + " (" + radMeters + "м)";
-                }
-            } catch (e) {}
-
-            rebuildQueueCars();
-        }
-
-        function buildBaseWays(lat, lon) {
-            const radMeters = Number(radiusSel.value);
             const d = (radMeters / 111320) * 0.92;
             activeMainWays = [
                 { id: 1, coords: [{ lat: lat, lng: lon - d * 1.25 }, { lat: lat, lng: lon + d * 1.25 }] },
                 { id: 2, coords: [{ lat: lat - d * 0.95, lng: lon }, { lat: lat + d * 0.95, lng: lon }] }
             ];
-            crossingsCount = radMeters >= 250 ? 6 : 4;
         }
 
         function updateCursorAndCircle() {
@@ -800,9 +779,8 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 fillOpacity: 1
             }).addTo(map);
 
-            buildBaseWays(selectedLatLng.lat, selectedLatLng.lng);
+            computePointMetrics(selectedLatLng.lat, selectedLatLng.lng);
             rebuildQueueCars();
-            fetchTomTomPointLive(selectedLatLng.lat, selectedLatLng.lng);
         }
 
         function geoToMonXY(lat, lng, W, H) {
@@ -912,7 +890,6 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             clockText.textContent = (ewGreen ? "🟢 Хэвтээ НОГООН" : "🔴 Босоо НОГООН") + " (" + remSec + "с)";
             clockText.style.color = ewGreen ? "#34d399" : "#f87171";
 
-            // Явган гарц ба гэрлэн дохионы шугам
             mctx.strokeStyle = "#f8fafc";
             mctx.lineWidth = 1.6;
             for (let k = -roadWidthPx * 0.4; k <= roadWidthPx * 0.4; k += 5) {
@@ -934,21 +911,16 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             for (let i = 0; i < queueCars.length; i++) {
                 const c = queueCars[i];
                 const pts = c.road.coords;
-                const totalSegs = pts.length - 1;
-                const scaledT = c.t * totalSegs;
-                const sIdx = Math.min(totalSegs - 1, Math.floor(scaledT));
-                const localT = scaledT - sIdx;
-
-                const pA = geoToMonXY(pts[sIdx].lat, pts[sIdx].lng, W, H);
-                const pB = geoToMonXY(pts[sIdx + 1].lat, pts[sIdx + 1].lng, W, H);
+                const pA = geoToMonXY(pts[0].lat, pts[0].lng, W, H);
+                const pB = geoToMonXY(pts[1].lat, pts[1].lng, W, H);
                 const dx = pB.x - pA.x, dy = pB.y - pA.y;
                 let ang = Math.atan2(dy, dx);
                 if (c.dir < 0) ang += Math.PI;
 
                 const perp = ang + Math.PI / 2;
                 const laneOff = (2.6 + c.laneSlot * 3.0);
-                const x = pA.x + dx * localT + Math.cos(perp) * laneOff;
-                const y = pA.y + dy * localT + Math.sin(perp) * laneOff;
+                const x = pA.x + dx * c.t + Math.cos(perp) * laneOff;
+                const y = pA.y + dy * c.t + Math.sin(perp) * laneOff;
 
                 let leaderBlocked = false;
                 for (let j = 0; j < queueCars.length; j++) {
@@ -985,7 +957,6 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
 
                 spdSum += (c.vel / 0.16) * zoneSpeedKmh;
 
-                // Тод машин зурах
                 mctx.save();
                 mctx.translate(x, y);
                 mctx.rotate(ang);
@@ -1057,6 +1028,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             monBox.classList.remove("hidden");
             btnToggleMon.classList.add("active");
             resizeMon();
+            hintPill.textContent = "✅ " + liveAreaLabel.textContent + " (" + zoneSpeedKmh.toFixed(1) + " км/ц) • " + radiusSel.value + "м";
         });
 
         radiusSel.addEventListener("change", updateCursorAndCircle);
@@ -1124,7 +1096,6 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
         .replace("__ZOOM__", str(c_zoom))
         .replace("__AREA__", str(ub_area))
         .replace("__ACC_COUNT__", f"{ub_acc_count:,}")
-        .replace("__TOMTOM_KEY__", tomtom_key)
         .replace("__WEATHER_PENALTY__", str(weather_risk_penalty))
     )
     components.html(final_html, height=665)

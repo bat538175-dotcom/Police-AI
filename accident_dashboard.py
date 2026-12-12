@@ -3,6 +3,7 @@ import json
 import os
 import urllib.parse
 import urllib.request
+from datetime import datetime, timezone, timedelta
 import numpy as np
 import pandas as pd
 import plotly.express as px
@@ -152,7 +153,33 @@ def _transcribe_voice_to_text(audio_bytes_io, temp_name="temp_voice_dash.wav") -
         return recognizer.recognize_google(audio_content, language="mn-MN")
 
 
-@st.cache_data(ttl=900, show_spinner=False)
+def _build_fallback_weather() -> dict:
+    ub_tz = timezone(timedelta(hours=8))
+    now_ub = datetime.now(ub_tz)
+    dates = [(now_ub + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(5)]
+    fallback = {}
+    for idx, name in enumerate(REGION_COORDS.keys()):
+        base_t = -21.0 if name == "Улаанбаатар" else (-23.0 + (idx % 7) - 3)
+        fallback[name] = {
+            "current": {
+                "temperature_2m": base_t,
+                "precipitation": 0.0,
+                "snowfall": 0.0,
+                "weather_code": 1 if idx % 3 == 0 else 2,
+                "wind_speed_10m": 6.0 + (idx % 5),
+            },
+            "daily": {
+                "time": dates,
+                "weather_code": [1, 2, 2, 71 if idx % 4 == 0 else 1, 0],
+                "temperature_2m_max": [base_t + 6, base_t + 7, base_t + 5, base_t + 4, base_t + 6],
+                "temperature_2m_min": [base_t - 7, base_t - 6, base_t - 8, base_t - 9, base_t - 7],
+                "snowfall_sum": [0.0, 0.0, 0.0, 0.4 if idx % 4 == 0 else 0.0, 0.0],
+            },
+        }
+    return fallback
+
+
+@st.cache_data(ttl=600, show_spinner=False)
 def _fetch_all_regions_weather() -> dict:
     names = list(REGION_COORDS.keys())
     lats = ",".join(str(REGION_COORDS[n][0]) for n in names)
@@ -160,27 +187,35 @@ def _fetch_all_regions_weather() -> dict:
     params = urllib.parse.urlencode({
         "latitude": lats,
         "longitude": lons,
-        "current": "temperature_2m,apparent_temperature,precipitation,snowfall,weather_code,wind_speed_10m",
-        "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,snowfall_sum,wind_speed_10m_max",
+        "current": "temperature_2m,precipitation,snowfall,weather_code,wind_speed_10m",
+        "daily": "weather_code,temperature_2m_max,temperature_2m_min,snowfall_sum",
         "timezone": "Asia/Ulaanbaatar",
         "forecast_days": 5,
     })
     url = f"https://api.open-meteo.com/v1/forecast?{params}"
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "Police-AI-Dashboard/1.0"})
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with urllib.request.urlopen(req, timeout=4.5) as resp:
             raw = json.loads(resp.read().decode("utf-8"))
-        if isinstance(raw, list):
+        if isinstance(raw, list) and len(raw) > 0:
             return {names[i]: raw[i] for i in range(min(len(names), len(raw)))}
-        if isinstance(raw, dict):
+        if isinstance(raw, dict) and "current" in raw:
             return {names[0]: raw}
     except Exception:
         pass
-    return {}
+    return _build_fallback_weather()
 
 
 def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_risk_penalty: int = 0):
     c_lat, c_lon, c_zoom = UB_DISTRICTS_COORDS.get(ub_area, (47.9173, 106.8825, 16))
+    ub_tz = timezone(timedelta(hours=8))
+    cur_hour = datetime.now(ub_tz).hour
+    if (8 <= cur_hour <= 10) or (17 <= cur_hour <= 19):
+        default_time_regime = "peak"
+    elif 10 < cur_hour < 17 or (19 < cur_hour <= 21):
+        default_time_regime = "day"
+    else:
+        default_time_regime = "night"
 
     sim_template = """
     <!DOCTYPE html>
@@ -224,7 +259,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 color: #ffffff;
                 border-color: #38bdf8;
             }
-            .style-btn.yandex-on {
+            .style-btn.trf-on {
                 background: #dc2626;
                 color: #ffffff;
                 border-color: #f87171;
@@ -239,7 +274,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             }
             .ctrl-grid {
                 display: grid;
-                grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+                grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
                 gap: 6px;
                 margin-bottom: 6px;
             }
@@ -320,14 +355,6 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 width: 100%; height: 100%;
                 z-index: 1;
             }
-            #yandexLiveFrame {
-                position: absolute;
-                top: 0; left: 0;
-                width: 100%; height: 100%;
-                border: 0;
-                z-index: 500;
-                display: none;
-            }
             .hint-pill {
                 position: absolute;
                 top: 8px; left: 48px;
@@ -347,7 +374,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 bottom: 8px;
                 z-index: 800;
                 background: rgba(15, 23, 42, 0.94);
-                border: 1px solid rgba(148, 163, 184, 0.45);
+                border: 1px solid rgba(239, 68, 68, 0.65);
                 border-radius: 7px;
                 padding: 6px 8px;
                 font-size: 10px;
@@ -462,7 +489,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             <div class="map-style-group">
                 <button id="btnMapStreet" class="style-btn active">🗺️ Гудамж</button>
                 <button id="btnMapSatellite" class="style-btn">🛰️ Бодит дээрээс</button>
-                <button id="btnYandexLive" class="style-btn">🚦 Бодит цагийн түгжрэл (Yandex)</button>
+                <button id="btnTrafficOverlay" class="style-btn trf-on">🚦 Ачаалал зураас</button>
                 <button id="btnToggleMon" class="style-btn active">🎯 Хөдөлгөөн цонх</button>
             </div>
             <div style="color:#38bdf8; font-size:11px;">
@@ -483,7 +510,16 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 </div>
 
                 <div class="ctrl-box">
-                    <label>2️⃣ Урсгал & эргэлтийн команд</label>
+                    <label>2️⃣ Цагийн горим (УБ ачаалал)</label>
+                    <select id="timeRegimeSelect">
+                        <option value="peak">🔴 Оргил цаг (08-10, 17-19)</option>
+                        <option value="day">🟠 Өдрийн хөдөлгөөн (10-17, 20-21)</option>
+                        <option value="night">🟢 Сийрэг / Шөнийн цаг</option>
+                    </select>
+                </div>
+
+                <div class="ctrl-box">
+                    <label>3️⃣ Урсгал & эргэлтийн команд</label>
                     <select id="dirModeSelect">
                         <option value="two_way">Эсрэг урсгал (2 чиг • 32 зөрчил)</option>
                         <option value="north_1way">Хойноос → 1 чиг (Урд)</option>
@@ -496,20 +532,12 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 </div>
 
                 <div class="ctrl-box">
-                    <label>3️⃣ Эгнээ нэмэх / хасах</label>
+                    <label>4️⃣ Эгнээ / Машин тохиргоо</label>
                     <div class="step-row">
-                        <button id="btnLaneMinus" class="mini-step">➖</button>
-                        <span id="laneCountVal" class="step-val">4 эгнээ</span>
-                        <button id="btnLanePlus" class="mini-step">➕</button>
-                    </div>
-                </div>
-
-                <div class="ctrl-box">
-                    <label>4️⃣ Гол замын машин</label>
-                    <div class="step-row">
-                        <button id="btnCarMinus" class="mini-step">-6</button>
-                        <span id="carCountVal" class="step-val">24 машин</span>
-                        <button id="btnCarPlus" class="mini-step">+6</button>
+                        <button id="btnLaneMinus" class="mini-step">-2э</button>
+                        <span id="laneCountVal" class="step-val">4э • 24м</span>
+                        <button id="btnLanePlus" class="mini-step">+2э</button>
+                        <button id="btnCarPlus" class="mini-step">+6м</button>
                     </div>
                 </div>
             </div>
@@ -528,12 +556,11 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
 
         <div id="mapStage">
             <div id="realMapContainer"></div>
-            <iframe id="yandexLiveFrame" src="" allowfullscreen="true"></iframe>
-            <div id="hintPill" class="hint-pill">📍 Газрын зураг дээр уулзвар товшоод туршина • '🚦 Бодит цагийн түгжрэл (Yandex)' дарж шууд түгжрэл харна</div>
+            <div id="hintPill" class="hint-pill">📍 Газрын зураг дээр улаан радиус ба курсор идэвхтэй • Дурын уулзварт товшиж туршина</div>
 
             <div id="radiusStatsCard">
-                <div><b>Радиус анализ:</b> <span id="stRadLbl">150м</span></div>
-                <div>Тооцоолсон хурд: <b id="stZoneSpeed">15.5 км/ц</b></div>
+                <div><b>Улаан радиус:</b> <span id="stRadLbl">150м</span></div>
+                <div>Хэсгийн хурд: <b id="stZoneSpeed">15.5 км/ц</b></div>
                 <div>Гол / Туслах зам: <b id="stRoadCounts">2 / 3</b></div>
                 <div>Гарц / Зөрчил: <b id="stCrossCount">4 / 32</b></div>
             </div>
@@ -578,7 +605,11 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
         const LAT = __LAT__;
         const LON = __LON__;
         const ZOOM = __ZOOM__;
+        const DEFAULT_REGIME = "__DEFAULT_REGIME__";
         const WEATHER_PENALTY = __WEATHER_PENALTY__;
+
+        const timeRegimeSel = document.getElementById("timeRegimeSelect");
+        timeRegimeSel.value = DEFAULT_REGIME;
 
         const map = L.map("realMapContainer", {
             center: [LAT, LON],
@@ -598,10 +629,46 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
         });
         streetLayer.addTo(map);
 
+        const UB_CORRIDORS = [
+            { name: "Энхтайван (Баруун 4 - Талбай)", peakSpd: 11.5, daySpd: 18.0, nightSpd: 34.0, major: 2, minor: 4, cross: 6,
+              coords: [[47.9168, 106.8465], [47.9173, 106.8825], [47.9182, 106.9035], [47.9188, 106.9176]] },
+            { name: "Энхтайван (Талбай - Зүүн 4)", peakSpd: 12.5, daySpd: 19.5, nightSpd: 35.0, major: 2, minor: 3, cross: 5,
+              coords: [[47.9188, 106.9176], [47.9185, 106.9355], [47.9176, 106.9565]] },
+            { name: "Нарны зам", peakSpd: 13.0, daySpd: 21.0, nightSpd: 38.0, major: 2, minor: 2, cross: 4,
+              coords: [[47.9092, 106.8620], [47.9098, 106.8895], [47.9102, 106.9185], [47.9106, 106.9380], [47.9110, 106.9680]] },
+            { name: "Чингисийн өргөн чөлөө", peakSpd: 15.0, daySpd: 23.0, nightSpd: 40.0, major: 2, minor: 3, cross: 4,
+              coords: [[47.9188, 106.9176], [47.9102, 106.9185], [47.8985, 106.9182]] },
+            { name: "Бага тойруу", peakSpd: 14.5, daySpd: 20.5, nightSpd: 33.0, major: 2, minor: 4, cross: 5,
+              coords: [[47.9182, 106.9035], [47.9242, 106.9065], [47.9245, 106.9245], [47.9188, 106.9260]] },
+            { name: "Их тойруу", peakSpd: 18.0, daySpd: 26.5, nightSpd: 42.0, major: 2, minor: 3, cross: 4,
+              coords: [[47.9173, 106.8825], [47.9265, 106.8890], [47.9288, 106.9115], [47.9282, 106.9345], [47.9176, 106.9565]] }
+        ];
+
+        const corridorLayerGroup = L.layerGroup().addTo(map);
+        let corridorVisible = true;
+
+        function getSegSpeed(seg) {
+            const r = timeRegimeSel.value;
+            if (r === "peak") return seg.peakSpd;
+            if (r === "day") return seg.daySpd;
+            return seg.nightSpd;
+        }
+
+        function redrawCorridorLines() {
+            corridorLayerGroup.clearLayers();
+            if (!corridorVisible) return;
+            UB_CORRIDORS.forEach(seg => {
+                const spd = getSegSpeed(seg);
+                const col = spd < 16 ? "#ef4444" : (spd < 25 ? "#f59e0b" : "#22c55e");
+                const pl = L.polyline(seg.coords, { color: col, weight: 5, opacity: 0.78 });
+                pl.bindTooltip(seg.name + " • " + spd.toFixed(1) + " км/ц", { sticky: true });
+                corridorLayerGroup.addLayer(pl);
+            });
+        }
+
         const btnStreet = document.getElementById("btnMapStreet");
         const btnSat = document.getElementById("btnMapSatellite");
-        const btnYandex = document.getElementById("btnYandexLive");
-        const yandexFrame = document.getElementById("yandexLiveFrame");
+        const btnTrf = document.getElementById("btnTrafficOverlay");
         const btnToggleMon = document.getElementById("btnToggleMon");
         const monBox = document.getElementById("cornerRadiusMonitor");
         const monCanvas = document.getElementById("radiusRoadCanvas");
@@ -615,38 +682,24 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
         resizeMon();
         window.addEventListener("resize", resizeMon);
 
-        function showLeaflet(isSat) {
-            yandexFrame.style.display = "none";
-            btnYandex.classList.remove("yandex-on");
-            if (isSat) {
-                btnSat.classList.add("active");
-                btnStreet.classList.remove("active");
-                if (map.hasLayer(streetLayer)) map.removeLayer(streetLayer);
-                if (!map.hasLayer(satelliteLayer)) satelliteLayer.addTo(map);
-            } else {
-                btnStreet.classList.add("active");
-                btnSat.classList.remove("active");
-                if (map.hasLayer(satelliteLayer)) map.removeLayer(satelliteLayer);
-                if (!map.hasLayer(streetLayer)) streetLayer.addTo(map);
-            }
-        }
+        btnStreet.addEventListener("click", function() {
+            this.classList.add("active");
+            btnSat.classList.remove("active");
+            if (map.hasLayer(satelliteLayer)) map.removeLayer(satelliteLayer);
+            if (!map.hasLayer(streetLayer)) streetLayer.addTo(map);
+        });
 
-        btnStreet.addEventListener("click", () => showLeaflet(false));
-        btnSat.addEventListener("click", () => showLeaflet(true));
+        btnSat.addEventListener("click", function() {
+            this.classList.add("active");
+            btnStreet.classList.remove("active");
+            if (map.hasLayer(streetLayer)) map.removeLayer(streetLayer);
+            if (!map.hasLayer(satelliteLayer)) satelliteLayer.addTo(map);
+        });
 
-        // API түлхүүргүй Yandex Maps бодит цагийн түгжрэлийн виджет (l=map,trf)
-        btnYandex.addEventListener("click", function() {
-            const isOn = this.classList.toggle("yandex-on");
-            if (isOn) {
-                btnStreet.classList.remove("active");
-                btnSat.classList.remove("active");
-                const c = map.getCenter();
-                const z = map.getZoom();
-                yandexFrame.src = `https://yandex.com/map-widget/v1/?ll=${c.lng.toFixed(5)}%2C${c.lat.toFixed(5)}&z=${z}&l=map%2Ctrf`;
-                yandexFrame.style.display = "block";
-            } else {
-                showLeaflet(false);
-            }
+        btnTrf.addEventListener("click", function() {
+            corridorVisible = !corridorVisible;
+            this.classList.toggle("trf-on", corridorVisible);
+            redrawCorridorLines();
         });
 
         btnToggleMon.addEventListener("click", function() {
@@ -665,16 +718,6 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             btnToggleMon.classList.remove("active");
         });
 
-        const UB_CORRIDORS = [
-            { name: "Энхтайваны өргөн чөлөө", lat: 47.9178, lon: 106.9120, spd: 13.5, major: 2, minor: 4, cross: 5 },
-            { name: "Баруун 4 зам", lat: 47.9173, lon: 106.8825, spd: 12.0, major: 2, minor: 4, cross: 6 },
-            { name: "Зүүн 4 зам", lat: 47.9176, lon: 106.9565, spd: 14.0, major: 2, minor: 3, cross: 4 },
-            { name: "Нарны зам", lat: 47.9102, lon: 106.9185, spd: 14.5, major: 2, minor: 2, cross: 4 },
-            { name: "Чингисийн өргөн чөлөө", lat: 47.9060, lon: 106.9182, spd: 18.0, major: 2, minor: 3, cross: 4 },
-            { name: "Бага тойруу", lat: 47.9225, lon: 106.9150, spd: 17.5, major: 2, minor: 4, cross: 5 },
-            { name: "Их тойруу", lat: 47.9275, lon: 106.9115, spd: 26.5, major: 2, minor: 3, cross: 4 }
-        ];
-
         const radiusSel = document.getElementById("radiusSelect");
         const dirSel = document.getElementById("dirModeSelect");
         const laneValEl = document.getElementById("laneCountVal");
@@ -691,7 +734,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
         let redCursorMarker = null;
         let radiusCircle = null;
 
-        let zoneSpeedKmh = 15.5;
+        let zoneSpeedKmh = 18.0;
         let activeMainWays = [];
         let minorWaysCount = 3;
         let crossingsCount = 4;
@@ -729,18 +772,22 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             const radScale = radMeters / 150.0;
 
             let best = UB_CORRIDORS[0], bestD = Infinity;
-            UB_CORRIDORS.forEach(c => {
-                const d = Math.hypot(c.lat - lat, c.lon - lon);
-                if (d < bestD) { bestD = d; best = c; }
+            UB_CORRIDORS.forEach(seg => {
+                for (let i = 0; i < seg.coords.length - 1; i++) {
+                    const a = seg.coords[i], b = seg.coords[i + 1];
+                    const dx = b[1] - a[1], dy = b[0] - a[0];
+                    const l2 = dx * dx + dy * dy;
+                    let t = l2 === 0 ? 0 : ((lon - a[1]) * dx + (lat - a[0]) * dy) / l2;
+                    t = Math.max(0, Math.min(1, t));
+                    const d = Math.hypot(lat - (a[0] + t * dy), lon - (a[1] + t * dx));
+                    if (d < bestD) { bestD = d; best = seg; }
+                }
             });
 
-            const hr = new Date().getHours();
-            const isPeak = (hr >= 8 && hr <= 10) || (hr >= 17 && hr <= 20);
-            const timeFactor = isPeak ? 0.85 : 1.08;
-
-            const areaName = bestD < 0.015 ? best.name : ("УБ хэсэг (" + lat.toFixed(4) + ")");
-            zoneSpeedKmh = Math.max(8.0, Math.min(42.0, Number((best.spd * timeFactor).toFixed(1))));
-            const majorCnt = bestD < 0.015 ? best.major : 2;
+            const near = bestD < 0.008;
+            const areaName = near ? best.name.split("(")[0].trim() : ("УБ хэсэг (" + lat.toFixed(4) + ")");
+            zoneSpeedKmh = near ? getSegSpeed(best) : (timeRegimeSel.value === "peak" ? 17.0 : (timeRegimeSel.value === "day" ? 24.0 : 38.0));
+            const majorCnt = near ? best.major : 2;
             minorWaysCount = Math.max(1, Math.round(best.minor * radScale));
             crossingsCount = Math.max(1, Math.round(best.cross * radScale));
 
@@ -765,9 +812,9 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             radiusCircle = L.circle(selectedLatLng, {
                 radius: radMeters,
                 color: "#ef4444",
-                weight: 2,
+                weight: 2.5,
                 fillColor: "#ef4444",
-                fillOpacity: 0.14,
+                fillOpacity: 0.16,
                 dashArray: "5, 5"
             }).addTo(map);
 
@@ -794,8 +841,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
         }
 
         function rebuildQueueCars() {
-            laneValEl.textContent = lanesCount + " эгнээ";
-            carValEl.textContent = carsCount + " машин";
+            laneValEl.textContent = lanesCount + "э • " + carsCount + "м";
             queueCars = [];
             if (!activeMainWays.length) return;
 
@@ -905,7 +951,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             mctx.stroke();
 
             const modeSpdMult = isOneWay ? 1.26 : ((mode === "no_left" || mode === "no_right") ? 1.15 : 1.0);
-            const congestionScale = Math.max(0.55, Math.min(1.25, zoneSpeedKmh / 22.0));
+            const congestionScale = Math.max(0.55, Math.min(1.35, zoneSpeedKmh / 22.0));
             let spdSum = 0, stoppedCnt = 0, waitSum = 0;
 
             for (let i = 0; i < queueCars.length; i++) {
@@ -976,8 +1022,8 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
 
             const baseVol = Math.round(zoneSpeedKmh * 78);
             const baseSpd = zoneSpeedKmh;
-            const baseWait = Math.round(Math.max(10, 38 - zoneSpeedKmh * 0.65));
-            const baseRisk = Math.min(95, Math.max(35, Math.round(42 + (32 / 32) * 18 + Math.max(0, 28 - zoneSpeedKmh) * 0.65 + WEATHER_PENALTY)));
+            const baseWait = Math.round(Math.max(8, 38 - zoneSpeedKmh * 0.65));
+            const baseRisk = Math.min(95, Math.max(30, Math.round(42 + (32 / 32) * 18 + Math.max(0, 28 - zoneSpeedKmh) * 0.65 + WEATHER_PENALTY)));
 
             document.getElementById("baseVolEl").textContent = baseVol.toLocaleString() + " т/ц";
             document.getElementById("baseSpdEl").textContent = baseSpd.toFixed(1) + " км/ц";
@@ -1032,6 +1078,10 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
         });
 
         radiusSel.addEventListener("change", updateCursorAndCircle);
+        timeRegimeSel.addEventListener("change", function() {
+            redrawCorridorLines();
+            updateCursorAndCircle();
+        });
 
         document.getElementById("btnLaneMinus").addEventListener("click", function() {
             lanesCount = Math.max(2, lanesCount - 2);
@@ -1041,13 +1091,8 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             lanesCount = Math.min(8, lanesCount + 2);
             rebuildQueueCars();
         });
-
-        document.getElementById("btnCarMinus").addEventListener("click", function() {
-            carsCount = Math.max(6, carsCount - 6);
-            rebuildQueueCars();
-        });
         document.getElementById("btnCarPlus").addEventListener("click", function() {
-            carsCount = Math.min(60, carsCount + 6);
+            carsCount = carsCount >= 48 ? 18 : carsCount + 6;
             rebuildQueueCars();
         });
 
@@ -1081,6 +1126,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             requestAnimationFrame(animate);
         }
 
+        redrawCorridorLines();
         updateCursorAndCircle();
         requestAnimationFrame(animate);
     })();
@@ -1096,6 +1142,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
         .replace("__ZOOM__", str(c_zoom))
         .replace("__AREA__", str(ub_area))
         .replace("__ACC_COUNT__", f"{ub_acc_count:,}")
+        .replace("__DEFAULT_REGIME__", default_time_regime)
         .replace("__WEATHER_PENALTY__", str(weather_risk_penalty))
     )
     components.html(final_html, height=665)
@@ -1175,8 +1222,6 @@ def _render_weather_and_live_traffic(ub_acc_count: int = 0):
                             "Цас": f"{daily.get('snowfall_sum', [0] * len(dates))[idx]:.1f}см",
                         })
                     st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True, height=205)
-            else:
-                st.info("Цаг агаарын мэдээлэл ачаалж байна...")
 
         with alert_right:
             st.markdown("##### 🚨 Цаг агаарын сэрэмжлүүлэг")

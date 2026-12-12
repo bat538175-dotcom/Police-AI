@@ -211,11 +211,11 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
     ub_tz = timezone(timedelta(hours=8))
     cur_hour = datetime.now(ub_tz).hour
     if (8 <= cur_hour <= 10) or (17 <= cur_hour <= 19):
-        default_time_regime = "peak"
-    elif 10 < cur_hour < 17 or (19 < cur_hour <= 21):
-        default_time_regime = "day"
+        default_load_mode = "heavy"
+    elif (10 < cur_hour < 17) or (19 < cur_hour <= 21):
+        default_load_mode = "medium"
     else:
-        default_time_regime = "night"
+        default_load_mode = "light"
 
     sim_template = """
     <!DOCTYPE html>
@@ -253,16 +253,23 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 font-size: 11px;
                 font-weight: 700;
                 cursor: pointer;
+                text-decoration: none;
+                display: inline-flex;
+                align-items: center;
+                gap: 3px;
             }
             .style-btn.active {
                 background: #0284c7;
                 color: #ffffff;
                 border-color: #38bdf8;
             }
-            .style-btn.trf-on {
-                background: #dc2626;
+            .style-btn.gmap-btn {
+                background: #15803d;
                 color: #ffffff;
-                border-color: #f87171;
+                border-color: #4ade80;
+            }
+            .style-btn.gmap-btn:hover {
+                background: #16a34a;
             }
 
             .cmd-panel {
@@ -489,7 +496,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             <div class="map-style-group">
                 <button id="btnMapStreet" class="style-btn active">🗺️ Гудамж</button>
                 <button id="btnMapSatellite" class="style-btn">🛰️ Бодит дээрээс</button>
-                <button id="btnTrafficOverlay" class="style-btn trf-on">🚦 Ачаалал зураас</button>
+                <a id="btnOpenGoogleMaps" class="style-btn gmap-btn" href="#" target="_blank" rel="noopener noreferrer">🌐 Google Maps түгжрэл</a>
                 <button id="btnToggleMon" class="style-btn active">🎯 Хөдөлгөөн цонх</button>
             </div>
             <div style="color:#38bdf8; font-size:11px;">
@@ -510,11 +517,11 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 </div>
 
                 <div class="ctrl-box">
-                    <label>2️⃣ Цагийн горим (УБ ачаалал)</label>
-                    <select id="timeRegimeSelect">
-                        <option value="peak">🔴 Оргил цаг (08-10, 17-19)</option>
-                        <option value="day">🟠 Өдрийн хөдөлгөөн (10-17, 20-21)</option>
-                        <option value="night">🟢 Сийрэг / Шөнийн цаг</option>
+                    <label>2️⃣ Хэсгийн ачааллын түвшин</label>
+                    <select id="loadLevelSelect">
+                        <option value="heavy">🔴 Их түгжрэл (11.5 км/ц)</option>
+                        <option value="medium">🟠 Дунд ачаалал (18.5 км/ц)</option>
+                        <option value="light">🟢 Чөлөөтэй урсгал (32.0 км/ц)</option>
                     </select>
                 </div>
 
@@ -556,11 +563,11 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
 
         <div id="mapStage">
             <div id="realMapContainer"></div>
-            <div id="hintPill" class="hint-pill">📍 Газрын зураг дээр улаан радиус ба курсор идэвхтэй • Дурын уулзварт товшиж туршина</div>
+            <div id="hintPill" class="hint-pill">📍 Цэг хатгаад '🌐 Google Maps түгжрэл' дарж бодит түгжрэлийг харна уу</div>
 
             <div id="radiusStatsCard">
                 <div><b>Улаан радиус:</b> <span id="stRadLbl">150м</span></div>
-                <div>Хэсгийн хурд: <b id="stZoneSpeed">15.5 км/ц</b></div>
+                <div>Ачааллын хурд: <b id="stZoneSpeed">18.5 км/ц</b></div>
                 <div>Гол / Туслах зам: <b id="stRoadCounts">2 / 3</b></div>
                 <div>Гарц / Зөрчил: <b id="stCrossCount">4 / 32</b></div>
             </div>
@@ -581,20 +588,20 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             <div class="cmp-card">
                 <div class="cmp-header">📋 Өмнөх нөхцөл (Суурь)</div>
                 <ul class="cmp-list">
-                    <li><span class="lbl">Хөдөлгөөний эрчим:</span><span id="baseVolEl" class="val">1,209 т/ц</span></li>
-                    <li><span class="lbl">Хэсгийн суурь хурд:</span><span id="baseSpdEl" class="val">15.5 км/ц</span></li>
-                    <li><span class="lbl">Гарц/дохио хүлээлт:</span><span id="baseWaitEl" class="val">28.0 сек</span></li>
-                    <li><span class="lbl">Ослын эрсдэл:</span><span id="baseRiskEl" class="val" style="color:#fbbf24;">66 / 100</span></li>
+                    <li><span class="lbl">Хөдөлгөөний эрчим:</span><span id="baseVolEl" class="val">1,443 т/ц</span></li>
+                    <li><span class="lbl">Хэсгийн суурь хурд:</span><span id="baseSpdEl" class="val">18.5 км/ц</span></li>
+                    <li><span class="lbl">Гарц/дохио хүлээлт:</span><span id="baseWaitEl" class="val">26.0 сек</span></li>
+                    <li><span class="lbl">Ослын эрсдэл:</span><span id="baseRiskEl" class="val" style="color:#fbbf24;">65 / 100</span></li>
                 </ul>
             </div>
 
             <div class="cmp-card after">
                 <div class="cmp-header">🚀 Туршилтын дараах өөрчлөлт</div>
                 <ul class="cmp-list">
-                    <li><span class="lbl">Шинэ эрчим:</span><span id="resVol" class="neu">1,209 т/ц (0%)</span></li>
-                    <li><span class="lbl">Шинэ хурд:</span><span id="resSpd" class="neu">15.5 км/ц (0.0)</span></li>
-                    <li><span class="lbl">Шинэ хүлээлт:</span><span id="resWait" class="neu">28.0 сек (0.0с)</span></li>
-                    <li><span class="lbl">Шинэ эрсдэл:</span><span id="resRisk" class="neu">66 / 100 (0)</span></li>
+                    <li><span class="lbl">Шинэ эрчим:</span><span id="resVol" class="neu">1,443 т/ц (0%)</span></li>
+                    <li><span class="lbl">Шинэ хурд:</span><span id="resSpd" class="neu">18.5 км/ц (0.0)</span></li>
+                    <li><span class="lbl">Шинэ хүлээлт:</span><span id="resWait" class="neu">26.0 сек (0.0с)</span></li>
+                    <li><span class="lbl">Шинэ эрсдэл:</span><span id="resRisk" class="neu">65 / 100 (0)</span></li>
                 </ul>
             </div>
         </div>
@@ -605,11 +612,11 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
         const LAT = __LAT__;
         const LON = __LON__;
         const ZOOM = __ZOOM__;
-        const DEFAULT_REGIME = "__DEFAULT_REGIME__";
+        const DEFAULT_LOAD = "__DEFAULT_LOAD__";
         const WEATHER_PENALTY = __WEATHER_PENALTY__;
 
-        const timeRegimeSel = document.getElementById("timeRegimeSelect");
-        timeRegimeSel.value = DEFAULT_REGIME;
+        const loadLevelSel = document.getElementById("loadLevelSelect");
+        loadLevelSel.value = DEFAULT_LOAD;
 
         const map = L.map("realMapContainer", {
             center: [LAT, LON],
@@ -629,46 +636,9 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
         });
         streetLayer.addTo(map);
 
-        const UB_CORRIDORS = [
-            { name: "Энхтайван (Баруун 4 - Талбай)", peakSpd: 11.5, daySpd: 18.0, nightSpd: 34.0, major: 2, minor: 4, cross: 6,
-              coords: [[47.9168, 106.8465], [47.9173, 106.8825], [47.9182, 106.9035], [47.9188, 106.9176]] },
-            { name: "Энхтайван (Талбай - Зүүн 4)", peakSpd: 12.5, daySpd: 19.5, nightSpd: 35.0, major: 2, minor: 3, cross: 5,
-              coords: [[47.9188, 106.9176], [47.9185, 106.9355], [47.9176, 106.9565]] },
-            { name: "Нарны зам", peakSpd: 13.0, daySpd: 21.0, nightSpd: 38.0, major: 2, minor: 2, cross: 4,
-              coords: [[47.9092, 106.8620], [47.9098, 106.8895], [47.9102, 106.9185], [47.9106, 106.9380], [47.9110, 106.9680]] },
-            { name: "Чингисийн өргөн чөлөө", peakSpd: 15.0, daySpd: 23.0, nightSpd: 40.0, major: 2, minor: 3, cross: 4,
-              coords: [[47.9188, 106.9176], [47.9102, 106.9185], [47.8985, 106.9182]] },
-            { name: "Бага тойруу", peakSpd: 14.5, daySpd: 20.5, nightSpd: 33.0, major: 2, minor: 4, cross: 5,
-              coords: [[47.9182, 106.9035], [47.9242, 106.9065], [47.9245, 106.9245], [47.9188, 106.9260]] },
-            { name: "Их тойруу", peakSpd: 18.0, daySpd: 26.5, nightSpd: 42.0, major: 2, minor: 3, cross: 4,
-              coords: [[47.9173, 106.8825], [47.9265, 106.8890], [47.9288, 106.9115], [47.9282, 106.9345], [47.9176, 106.9565]] }
-        ];
-
-        const corridorLayerGroup = L.layerGroup().addTo(map);
-        let corridorVisible = true;
-
-        function getSegSpeed(seg) {
-            const r = timeRegimeSel.value;
-            if (r === "peak") return seg.peakSpd;
-            if (r === "day") return seg.daySpd;
-            return seg.nightSpd;
-        }
-
-        function redrawCorridorLines() {
-            corridorLayerGroup.clearLayers();
-            if (!corridorVisible) return;
-            UB_CORRIDORS.forEach(seg => {
-                const spd = getSegSpeed(seg);
-                const col = spd < 16 ? "#ef4444" : (spd < 25 ? "#f59e0b" : "#22c55e");
-                const pl = L.polyline(seg.coords, { color: col, weight: 5, opacity: 0.78 });
-                pl.bindTooltip(seg.name + " • " + spd.toFixed(1) + " км/ц", { sticky: true });
-                corridorLayerGroup.addLayer(pl);
-            });
-        }
-
         const btnStreet = document.getElementById("btnMapStreet");
         const btnSat = document.getElementById("btnMapSatellite");
-        const btnTrf = document.getElementById("btnTrafficOverlay");
+        const btnGoogleMaps = document.getElementById("btnOpenGoogleMaps");
         const btnToggleMon = document.getElementById("btnToggleMon");
         const monBox = document.getElementById("cornerRadiusMonitor");
         const monCanvas = document.getElementById("radiusRoadCanvas");
@@ -696,12 +666,6 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             if (!map.hasLayer(satelliteLayer)) satelliteLayer.addTo(map);
         });
 
-        btnTrf.addEventListener("click", function() {
-            corridorVisible = !corridorVisible;
-            this.classList.toggle("trf-on", corridorVisible);
-            redrawCorridorLines();
-        });
-
         btnToggleMon.addEventListener("click", function() {
             monBox.classList.toggle("hidden");
             this.classList.toggle("active", !monBox.classList.contains("hidden"));
@@ -718,10 +682,23 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             btnToggleMon.classList.remove("active");
         });
 
+        const UB_LANDMARKS = [
+            { name: "Баруун 4 зам", lat: 47.9173, lon: 106.8825, major: 2, minor: 4, cross: 6 },
+            { name: "Зүүн 4 зам", lat: 47.9176, lon: 106.9565, major: 2, minor: 3, cross: 5 },
+            { name: "Төв шуудан / Талбай", lat: 47.9188, lon: 106.9176, major: 2, minor: 4, cross: 6 },
+            { name: "Багшийн дээд", lat: 47.9188, lon: 106.9260, major: 2, minor: 3, cross: 4 },
+            { name: "Энхтайваны гүүр", lat: 47.9102, lon: 106.9185, major: 2, minor: 2, cross: 3 },
+            { name: "Нарны гүүр", lat: 47.9098, lon: 106.8895, major: 2, minor: 2, cross: 3 },
+            { name: "УИД / Цэцэг төв", lat: 47.9182, lon: 106.9035, major: 2, minor: 4, cross: 5 },
+            { name: "120 мянгат", lat: 47.8985, lon: 106.9182, major: 2, minor: 3, cross: 4 },
+            { name: "Саппоро", lat: 47.9168, lon: 106.8465, major: 2, minor: 3, cross: 5 },
+            { name: "Баянбүрд", lat: 47.9288, lon: 106.9115, major: 2, minor: 3, cross: 4 },
+            { name: "100 айл", lat: 47.9282, lon: 106.9345, major: 2, minor: 3, cross: 4 }
+        ];
+
         const radiusSel = document.getElementById("radiusSelect");
         const dirSel = document.getElementById("dirModeSelect");
         const laneValEl = document.getElementById("laneCountVal");
-        const carValEl = document.getElementById("carCountVal");
         const hintPill = document.getElementById("hintPill");
         const monTitle = document.getElementById("monTitle");
         const clockText = document.getElementById("signalClockText");
@@ -733,8 +710,9 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
         let carsCount = 24;
         let redCursorMarker = null;
         let radiusCircle = null;
+        let activeRoadGlow = null;
 
-        let zoneSpeedKmh = 18.0;
+        let zoneSpeedKmh = 18.5;
         let activeMainWays = [];
         let minorWaysCount = 3;
         let crossingsCount = 4;
@@ -767,27 +745,32 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             } catch (e) {}
         }
 
+        function getLoadConfig() {
+            const v = loadLevelSel.value;
+            if (v === "heavy") return { spd: 11.5, color: "#ef4444", label: "🔴 Их түгжрэл" };
+            if (v === "medium") return { spd: 18.5, color: "#f59e0b", label: "🟠 Дунд ачаалал" };
+            return { spd: 32.0, color: "#22c55e", label: "🟢 Чөлөөтэй" };
+        }
+
+        function syncGoogleMapsLink(lat, lon) {
+            const gUrl = `https://www.google.com/maps/@${lat.toFixed(6)},${lon.toFixed(6)},16.5z/data=!5m1!1e1`;
+            btnGoogleMaps.href = gUrl;
+        }
+
         function computePointMetrics(lat, lon) {
             const radMeters = Number(radiusSel.value);
             const radScale = radMeters / 150.0;
+            const loadCfg = getLoadConfig();
 
-            let best = UB_CORRIDORS[0], bestD = Infinity;
-            UB_CORRIDORS.forEach(seg => {
-                for (let i = 0; i < seg.coords.length - 1; i++) {
-                    const a = seg.coords[i], b = seg.coords[i + 1];
-                    const dx = b[1] - a[1], dy = b[0] - a[0];
-                    const l2 = dx * dx + dy * dy;
-                    let t = l2 === 0 ? 0 : ((lon - a[1]) * dx + (lat - a[0]) * dy) / l2;
-                    t = Math.max(0, Math.min(1, t));
-                    const d = Math.hypot(lat - (a[0] + t * dy), lon - (a[1] + t * dx));
-                    if (d < bestD) { bestD = d; best = seg; }
-                }
+            let best = UB_LANDMARKS[0], bestD = Infinity;
+            UB_LANDMARKS.forEach(lm => {
+                const d = Math.hypot(lm.lat - lat, lm.lon - lon);
+                if (d < bestD) { bestD = d; best = lm; }
             });
 
-            const near = bestD < 0.008;
-            const areaName = near ? best.name.split("(")[0].trim() : ("УБ хэсэг (" + lat.toFixed(4) + ")");
-            zoneSpeedKmh = near ? getSegSpeed(best) : (timeRegimeSel.value === "peak" ? 17.0 : (timeRegimeSel.value === "day" ? 24.0 : 38.0));
-            const majorCnt = near ? best.major : 2;
+            const areaName = bestD < 0.014 ? best.name : ("УБ хэсэг (" + lat.toFixed(4) + ", " + lon.toFixed(4) + ")");
+            zoneSpeedKmh = loadCfg.spd;
+            const majorCnt = bestD < 0.014 ? best.major : 2;
             minorWaysCount = Math.max(1, Math.round(best.minor * radScale));
             crossingsCount = Math.max(1, Math.round(best.cross * radScale));
 
@@ -802,18 +785,34 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 { id: 1, coords: [{ lat: lat, lng: lon - d * 1.25 }, { lat: lat, lng: lon + d * 1.25 }] },
                 { id: 2, coords: [{ lat: lat - d * 0.95, lng: lon }, { lat: lat + d * 0.95, lng: lon }] }
             ];
+
+            syncGoogleMapsLink(lat, lon);
         }
 
         function updateCursorAndCircle() {
             const radMeters = Number(radiusSel.value);
+            const loadCfg = getLoadConfig();
+
             if (redCursorMarker) map.removeLayer(redCursorMarker);
             if (radiusCircle) map.removeLayer(radiusCircle);
+            if (activeRoadGlow) map.removeLayer(activeRoadGlow);
+
+            // Радиус доторх гол огтлолцлын ачааллын өнгийг газрын зураг дээр харуулах
+            const d = (radMeters / 111320) * 1.1;
+            activeRoadGlow = L.layerGroup([
+                L.polyline([[selectedLatLng.lat, selectedLatLng.lng - d], [selectedLatLng.lat, selectedLatLng.lng + d]], {
+                    color: loadCfg.color, weight: 7, opacity: 0.85
+                }),
+                L.polyline([[selectedLatLng.lat - d * 0.8, selectedLatLng.lng], [selectedLatLng.lat + d * 0.8, selectedLatLng.lng]], {
+                    color: loadCfg.color, weight: 6, opacity: 0.78
+                })
+            ]).addTo(map);
 
             radiusCircle = L.circle(selectedLatLng, {
                 radius: radMeters,
                 color: "#ef4444",
                 weight: 2.5,
-                fillColor: "#ef4444",
+                fillColor: loadCfg.color,
                 fillOpacity: 0.16,
                 dashArray: "5, 5"
             }).addTo(map);
@@ -1074,13 +1073,13 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             monBox.classList.remove("hidden");
             btnToggleMon.classList.add("active");
             resizeMon();
-            hintPill.textContent = "✅ " + liveAreaLabel.textContent + " (" + zoneSpeedKmh.toFixed(1) + " км/ц) • " + radiusSel.value + "м";
+            hintPill.textContent = "✅ " + liveAreaLabel.textContent + " • " + getLoadConfig().label + " • " + radiusSel.value + "м";
         });
 
         radiusSel.addEventListener("change", updateCursorAndCircle);
-        timeRegimeSel.addEventListener("change", function() {
-            redrawCorridorLines();
+        loadLevelSel.addEventListener("change", function() {
             updateCursorAndCircle();
+            hintPill.textContent = "✅ " + liveAreaLabel.textContent + " • " + getLoadConfig().label + " • " + radiusSel.value + "м";
         });
 
         document.getElementById("btnLaneMinus").addEventListener("click", function() {
@@ -1126,7 +1125,6 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             requestAnimationFrame(animate);
         }
 
-        redrawCorridorLines();
         updateCursorAndCircle();
         requestAnimationFrame(animate);
     })();
@@ -1142,7 +1140,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
         .replace("__ZOOM__", str(c_zoom))
         .replace("__AREA__", str(ub_area))
         .replace("__ACC_COUNT__", f"{ub_acc_count:,}")
-        .replace("__DEFAULT_REGIME__", default_time_regime)
+        .replace("__DEFAULT_LOAD__", default_load_mode)
         .replace("__WEATHER_PENALTY__", str(weather_risk_penalty))
     )
     components.html(final_html, height=665)

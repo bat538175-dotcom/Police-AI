@@ -116,6 +116,10 @@ def _get_gemini_api_key() -> str | None:
     return val if val else None
 
 
+def _get_google_maps_api_key() -> str:
+    return _get_secret_or_env("GOOGLE_MAPS_API_KEY")
+
+
 def _call_gemini(prompt: str, system_instruction: str) -> str:
     api_key = _get_gemini_api_key()
     if not api_key:
@@ -208,6 +212,7 @@ def _fetch_all_regions_weather() -> dict:
 
 def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_risk_penalty: int = 0):
     c_lat, c_lon, c_zoom = UB_DISTRICTS_COORDS.get(ub_area, (47.9173, 106.8825, 16))
+    gmaps_key = _get_google_maps_api_key()
     ub_tz = timezone(timedelta(hours=8))
     cur_hour = datetime.now(ub_tz).hour
     if (8 <= cur_hour <= 10) or (17 <= cur_hour <= 19):
@@ -263,13 +268,10 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 color: #ffffff;
                 border-color: #38bdf8;
             }
-            .style-btn.gmap-btn {
-                background: #15803d;
+            .style-btn.traffic-on {
+                background: #b91c1c;
                 color: #ffffff;
-                border-color: #4ade80;
-            }
-            .style-btn.gmap-btn:hover {
-                background: #16a34a;
+                border-color: #f87171;
             }
 
             .cmd-panel {
@@ -350,7 +352,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             #mapStage {
                 position: relative;
                 width: 100%;
-                height: 365px;
+                height: 375px;
                 border-radius: 8px;
                 overflow: hidden;
                 border: 2px solid #38bdf8;
@@ -364,7 +366,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             }
             .hint-pill {
                 position: absolute;
-                top: 8px; left: 48px;
+                top: 8px; left: 8px;
                 z-index: 700;
                 background: rgba(15, 23, 42, 0.92);
                 border: 1px solid rgba(56, 189, 248, 0.65);
@@ -373,6 +375,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 font-size: 10px;
                 color: #e0f2fe;
                 pointer-events: none;
+                max-width: 72%;
             }
 
             #radiusStatsCard {
@@ -495,8 +498,8 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
         <div class="top-bar">
             <div class="map-style-group">
                 <button id="btnMapStreet" class="style-btn active">🗺️ Гудамж</button>
-                <button id="btnMapSatellite" class="style-btn">🛰️ Бодит дээрээс</button>
-                <a id="btnOpenGoogleMaps" class="style-btn gmap-btn" href="#" target="_blank" rel="noopener noreferrer">🌐 Google Maps түгжрэл</a>
+                <button id="btnMapSatellite" class="style-btn">🛰️ Хиймэл дагуул</button>
+                <button id="btnLiveTraffic" class="style-btn traffic-on">🚦 Бодит түгжрэл: АСААЛТТАЙ</button>
                 <button id="btnToggleMon" class="style-btn active">🎯 Хөдөлгөөн цонх</button>
             </div>
             <div style="color:#38bdf8; font-size:11px;">
@@ -563,7 +566,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
 
         <div id="mapStage">
             <div id="realMapContainer"></div>
-            <div id="hintPill" class="hint-pill">📍 Цэг хатгаад '🌐 Google Maps түгжрэл' дарж бодит түгжрэлийг харна уу</div>
+            <div id="hintPill" class="hint-pill">🚦 Google Maps бодит түгжрэл асаалттай • Газрын зураг дээр дарж улаан радиус тавина уу</div>
 
             <div id="radiusStatsCard">
                 <div><b>Улаан радиус:</b> <span id="stRadLbl">150м</span></div>
@@ -612,33 +615,16 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
         const LAT = __LAT__;
         const LON = __LON__;
         const ZOOM = __ZOOM__;
+        const GMAPS_KEY = "__GMAPS_KEY__";
         const DEFAULT_LOAD = "__DEFAULT_LOAD__";
         const WEATHER_PENALTY = __WEATHER_PENALTY__;
 
         const loadLevelSel = document.getElementById("loadLevelSelect");
         loadLevelSel.value = DEFAULT_LOAD;
 
-        const map = L.map("realMapContainer", {
-            center: [LAT, LON],
-            zoom: ZOOM,
-            maxZoom: 19,
-            minZoom: 12,
-            zoomControl: true
-        });
-
-        const streetLayer = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-            attribution: "&copy; OpenStreetMap",
-            maxZoom: 19
-        });
-        const satelliteLayer = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
-            attribution: "&copy; Esri World Imagery",
-            maxZoom: 19
-        });
-        streetLayer.addTo(map);
-
         const btnStreet = document.getElementById("btnMapStreet");
         const btnSat = document.getElementById("btnMapSatellite");
-        const btnGoogleMaps = document.getElementById("btnOpenGoogleMaps");
+        const btnLiveTraffic = document.getElementById("btnLiveTraffic");
         const btnToggleMon = document.getElementById("btnToggleMon");
         const monBox = document.getElementById("cornerRadiusMonitor");
         const monCanvas = document.getElementById("radiusRoadCanvas");
@@ -651,20 +637,6 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
         }
         resizeMon();
         window.addEventListener("resize", resizeMon);
-
-        btnStreet.addEventListener("click", function() {
-            this.classList.add("active");
-            btnSat.classList.remove("active");
-            if (map.hasLayer(satelliteLayer)) map.removeLayer(satelliteLayer);
-            if (!map.hasLayer(streetLayer)) streetLayer.addTo(map);
-        });
-
-        btnSat.addEventListener("click", function() {
-            this.classList.add("active");
-            btnStreet.classList.remove("active");
-            if (map.hasLayer(streetLayer)) map.removeLayer(streetLayer);
-            if (!map.hasLayer(satelliteLayer)) satelliteLayer.addTo(map);
-        });
 
         btnToggleMon.addEventListener("click", function() {
             monBox.classList.toggle("hidden");
@@ -705,12 +677,24 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
         const soundBtn = document.getElementById("btnSoundBtn");
         const liveAreaLabel = document.getElementById("liveAreaLabel");
 
-        let selectedLatLng = L.latLng(LAT, LON);
+        let selectedLat = LAT;
+        let selectedLon = LON;
         let lanesCount = 4;
         let carsCount = 24;
-        let redCursorMarker = null;
-        let radiusCircle = null;
-        let activeRoadGlow = null;
+        let trafficVisible = true;
+        let mapEngine = "none";
+
+        // Google Maps handles
+        let gMap = null;
+        let gTrafficLayer = null;
+        let gCircle = null;
+        let gMarker = null;
+
+        // Fallback Leaflet handles
+        let lMap = null;
+        let lCircle = null;
+        let lMarker = null;
+        let lGlow = null;
 
         let zoneSpeedKmh = 18.5;
         let activeMainWays = [];
@@ -752,11 +736,6 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             return { spd: 32.0, color: "#22c55e", label: "🟢 Чөлөөтэй" };
         }
 
-        function syncGoogleMapsLink(lat, lon) {
-            const gUrl = `https://www.google.com/maps/@${lat.toFixed(6)},${lon.toFixed(6)},16.5z/data=!5m1!1e1`;
-            btnGoogleMaps.href = gUrl;
-        }
-
         function computePointMetrics(lat, lon) {
             const radMeters = Number(radiusSel.value);
             const radScale = radMeters / 150.0;
@@ -785,56 +764,204 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 { id: 1, coords: [{ lat: lat, lng: lon - d * 1.25 }, { lat: lat, lng: lon + d * 1.25 }] },
                 { id: 2, coords: [{ lat: lat - d * 0.95, lng: lon }, { lat: lat + d * 0.95, lng: lon }] }
             ];
-
-            syncGoogleMapsLink(lat, lon);
         }
 
         function updateCursorAndCircle() {
             const radMeters = Number(radiusSel.value);
             const loadCfg = getLoadConfig();
 
-            if (redCursorMarker) map.removeLayer(redCursorMarker);
-            if (radiusCircle) map.removeLayer(radiusCircle);
-            if (activeRoadGlow) map.removeLayer(activeRoadGlow);
+            if (mapEngine === "google" && gMap) {
+                const pos = { lat: selectedLat, lng: selectedLon };
+                if (gCircle) gCircle.setMap(null);
+                if (gMarker) gMarker.setMap(null);
 
-            // Радиус доторх гол огтлолцлын ачааллын өнгийг газрын зураг дээр харуулах
-            const d = (radMeters / 111320) * 1.1;
-            activeRoadGlow = L.layerGroup([
-                L.polyline([[selectedLatLng.lat, selectedLatLng.lng - d], [selectedLatLng.lat, selectedLatLng.lng + d]], {
-                    color: loadCfg.color, weight: 7, opacity: 0.85
-                }),
-                L.polyline([[selectedLatLng.lat - d * 0.8, selectedLatLng.lng], [selectedLatLng.lat + d * 0.8, selectedLatLng.lng]], {
-                    color: loadCfg.color, weight: 6, opacity: 0.78
-                })
-            ]).addTo(map);
+                gCircle = new google.maps.Circle({
+                    strokeColor: "#ef4444",
+                    strokeOpacity: 0.9,
+                    strokeWeight: 2.5,
+                    fillColor: loadCfg.color,
+                    fillOpacity: 0.16,
+                    map: gMap,
+                    center: pos,
+                    radius: radMeters,
+                    clickable: false
+                });
 
-            radiusCircle = L.circle(selectedLatLng, {
-                radius: radMeters,
-                color: "#ef4444",
-                weight: 2.5,
-                fillColor: loadCfg.color,
-                fillOpacity: 0.16,
-                dashArray: "5, 5"
-            }).addTo(map);
+                gMarker = new google.maps.Marker({
+                    position: pos,
+                    map: gMap,
+                    icon: {
+                        path: google.maps.SymbolPath.CIRCLE,
+                        scale: 7,
+                        fillColor: "#ef4444",
+                        fillOpacity: 1,
+                        strokeColor: "#ffffff",
+                        strokeWeight: 2.5
+                    }
+                });
+            } else if (mapEngine === "leaflet" && lMap) {
+                const ll = L.latLng(selectedLat, selectedLon);
+                if (lMarker) lMap.removeLayer(lMarker);
+                if (lCircle) lMap.removeLayer(lCircle);
+                if (lGlow) lMap.removeLayer(lGlow);
 
-            redCursorMarker = L.circleMarker(selectedLatLng, {
-                radius: 7,
-                color: "#ffffff",
-                weight: 2.5,
-                fillColor: "#ef4444",
-                fillOpacity: 1
-            }).addTo(map);
+                const d = (radMeters / 111320) * 1.1;
+                lGlow = L.layerGroup([
+                    L.polyline([[selectedLat, selectedLon - d], [selectedLat, selectedLon + d]], { color: loadCfg.color, weight: 6, opacity: 0.85 }),
+                    L.polyline([[selectedLat - d * 0.8, selectedLon], [selectedLat + d * 0.8, selectedLon]], { color: loadCfg.color, weight: 5, opacity: 0.78 })
+                ]).addTo(lMap);
 
-            computePointMetrics(selectedLatLng.lat, selectedLatLng.lng);
+                lCircle = L.circle(ll, {
+                    radius: radMeters,
+                    color: "#ef4444",
+                    weight: 2.5,
+                    fillColor: loadCfg.color,
+                    fillOpacity: 0.16,
+                    dashArray: "5, 5"
+                }).addTo(lMap);
+
+                lMarker = L.circleMarker(ll, {
+                    radius: 7,
+                    color: "#ffffff",
+                    weight: 2.5,
+                    fillColor: "#ef4444",
+                    fillOpacity: 1
+                }).addTo(lMap);
+            }
+
+            computePointMetrics(selectedLat, selectedLon);
             rebuildQueueCars();
+        }
+
+        function initGoogleMap() {
+            mapEngine = "google";
+            const center = { lat: LAT, lng: LON };
+            gMap = new google.maps.Map(document.getElementById("realMapContainer"), {
+                center: center,
+                zoom: ZOOM,
+                mapTypeId: "roadmap",
+                fullscreenControl: false,
+                streetViewControl: false,
+                mapTypeControl: false,
+                gestureHandling: "greedy"
+            });
+
+            gTrafficLayer = new google.maps.TrafficLayer();
+            gTrafficLayer.setMap(gMap);
+
+            gMap.addListener("click", function(e) {
+                if (!e || !e.latLng) return;
+                selectedLat = e.latLng.lat();
+                selectedLon = e.latLng.lng();
+                updateCursorAndCircle();
+                monBox.classList.remove("hidden");
+                btnToggleMon.classList.add("active");
+                resizeMon();
+                hintPill.textContent = "✅ " + liveAreaLabel.textContent + " • " + getLoadConfig().label + " • " + radiusSel.value + "м";
+            });
+
+            btnStreet.addEventListener("click", function() {
+                this.classList.add("active");
+                btnSat.classList.remove("active");
+                if (gMap) gMap.setMapTypeId("roadmap");
+            });
+
+            btnSat.addEventListener("click", function() {
+                this.classList.add("active");
+                btnStreet.classList.remove("active");
+                if (gMap) gMap.setMapTypeId("hybrid");
+            });
+
+            btnLiveTraffic.addEventListener("click", function() {
+                trafficVisible = !trafficVisible;
+                if (gTrafficLayer) gTrafficLayer.setMap(trafficVisible ? gMap : null);
+                this.textContent = trafficVisible ? "🚦 Бодит түгжрэл: АСААЛТТАЙ" : "🚦 Бодит түгжрэл: УНТРААСТАЙ";
+                this.className = trafficVisible ? "style-btn traffic-on" : "style-btn";
+            });
+
+            updateCursorAndCircle();
+        }
+
+        function initLeafletFallback(reasonMsg) {
+            if (mapEngine === "leaflet") return;
+            mapEngine = "leaflet";
+            hintPill.textContent = reasonMsg || "📍 Газрын зураг дээр дарж улаан радиус тавина уу";
+
+            lMap = L.map("realMapContainer", {
+                center: [LAT, LON],
+                zoom: ZOOM,
+                maxZoom: 19,
+                minZoom: 12,
+                zoomControl: true
+            });
+
+            const streetLayer = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+                attribution: "&copy; OpenStreetMap",
+                maxZoom: 19
+            });
+            const satelliteLayer = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
+                attribution: "&copy; Esri",
+                maxZoom: 19
+            });
+            streetLayer.addTo(lMap);
+
+            btnStreet.addEventListener("click", function() {
+                this.classList.add("active");
+                btnSat.classList.remove("active");
+                if (lMap.hasLayer(satelliteLayer)) lMap.removeLayer(satelliteLayer);
+                if (!lMap.hasLayer(streetLayer)) streetLayer.addTo(lMap);
+            });
+
+            btnSat.addEventListener("click", function() {
+                this.classList.add("active");
+                btnStreet.classList.remove("active");
+                if (lMap.hasLayer(streetLayer)) lMap.removeLayer(streetLayer);
+                if (!lMap.hasLayer(satelliteLayer)) satelliteLayer.addTo(lMap);
+            });
+
+            lMap.on("click", function(e) {
+                selectedLat = e.latlng.lat;
+                selectedLon = e.latlng.lng;
+                updateCursorAndCircle();
+                monBox.classList.remove("hidden");
+                btnToggleMon.classList.add("active");
+                resizeMon();
+                hintPill.textContent = "✅ " + liveAreaLabel.textContent + " • " + getLoadConfig().label + " • " + radiusSel.value + "м";
+            });
+
+            updateCursorAndCircle();
+        }
+
+        window.gm_authFailure = function() {
+            initLeafletFallback("⚠️ Google Maps түлхүүрийн эрх хязгаарлагдмал тул нөөц зураг ажиллаж байна");
+        };
+
+        if (GMAPS_KEY && GMAPS_KEY.length > 10) {
+            window.__initGMapCallback = function() {
+                try {
+                    initGoogleMap();
+                } catch (err) {
+                    initLeafletFallback("⚠️ Google Maps ачаалахад алдаа гарсан тул нөөц зураг нээгдлээ");
+                }
+            };
+            const scr = document.createElement("script");
+            scr.src = "https://maps.googleapis.com/maps/api/js?key=" + encodeURIComponent(GMAPS_KEY) + "&callback=__initGMapCallback&language=mn&region=MN";
+            scr.async = true;
+            scr.defer = true;
+            scr.onerror = function() {
+                initLeafletFallback("⚠️ Google Maps холбогдож чадсангүй — нөөц зураг ажиллаж байна");
+            };
+            document.head.appendChild(scr);
+        } else {
+            initLeafletFallback("📍 GOOGLE_MAPS_API_KEY оруулаагүй тул нөөц зураг ажиллаж байна");
         }
 
         function geoToMonXY(lat, lng, W, H) {
             const radMeters = Number(radiusSel.value);
             const mPerLat = 111320;
-            const mPerLon = 111320 * Math.cos(selectedLatLng.lat * Math.PI / 180);
-            const dxM = (lng - selectedLatLng.lng) * mPerLon;
-            const dyM = (lat - selectedLatLng.lat) * mPerLat;
+            const mPerLon = 111320 * Math.cos(selectedLat * Math.PI / 180);
+            const dxM = (lng - selectedLon) * mPerLon;
+            const dyM = (lat - selectedLat) * mPerLat;
             const sc = (Math.min(W, H) * 0.44) / radMeters;
             return { x: W * 0.5 + dxM * sc, y: H * 0.5 - dyM * sc };
         }
@@ -1067,15 +1194,6 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             if (curRisk >= 72) playBeep();
         }
 
-        map.on("click", function(e) {
-            selectedLatLng = e.latlng;
-            updateCursorAndCircle();
-            monBox.classList.remove("hidden");
-            btnToggleMon.classList.add("active");
-            resizeMon();
-            hintPill.textContent = "✅ " + liveAreaLabel.textContent + " • " + getLoadConfig().label + " • " + radiusSel.value + "м";
-        });
-
         radiusSel.addEventListener("change", updateCursorAndCircle);
         loadLevelSel.addEventListener("change", function() {
             updateCursorAndCircle();
@@ -1125,7 +1243,8 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             requestAnimationFrame(animate);
         }
 
-        updateCursorAndCircle();
+        computePointMetrics(selectedLat, selectedLon);
+        rebuildQueueCars();
         requestAnimationFrame(animate);
     })();
     </script>
@@ -1138,12 +1257,13 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
         .replace("__LAT__", str(c_lat))
         .replace("__LON__", str(c_lon))
         .replace("__ZOOM__", str(c_zoom))
+        .replace("__GMAPS_KEY__", gmaps_key)
         .replace("__AREA__", str(ub_area))
         .replace("__ACC_COUNT__", f"{ub_acc_count:,}")
         .replace("__DEFAULT_LOAD__", default_load_mode)
         .replace("__WEATHER_PENALTY__", str(weather_risk_penalty))
     )
-    components.html(final_html, height=665)
+    components.html(final_html, height=675)
 
 
 def _render_weather_and_live_traffic(ub_acc_count: int = 0):

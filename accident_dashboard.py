@@ -201,6 +201,7 @@ def _transcribe_voice_to_text(audio_bytes_io, temp_name="temp_voice_dash.wav") -
 
 
 def _render_female_tts_button(text_to_read: str, btn_key: str):
+    """Монгол хэлээр (mn-MN) эмэгтэй хоолойгоор унших товч."""
     clean_txt = (
         text_to_read.replace("**", "")
         .replace("##", "")
@@ -222,7 +223,7 @@ def _render_female_tts_button(text_to_read: str, btn_key: str):
             font-size: 11px;
             font-weight: 700;
             cursor: pointer;
-        ">🔊 Эмэгтэй хоолойгоор сонсох</button>
+        ">🔊 Монголоор сонсох</button>
         <button id="ttsStop_{btn_key}" style="
             background: #334155;
             color: #e2e8f0;
@@ -238,31 +239,79 @@ def _render_female_tts_button(text_to_read: str, btn_key: str):
         const txt = {safe_json_txt};
         const pBtn = document.getElementById("ttsPlay_{btn_key}");
         const sBtn = document.getElementById("ttsStop_{btn_key}");
+        let activeAudio = null;
 
-        function pickFemaleVoice() {{
-            const voices = window.speechSynthesis.getVoices() || [];
-            const femaleHints = ["female", "woman", "zira", "samantha", "victoria", "google", "jenny", "aria", "natasha", "svetlana", "irina", "alyona"];
-            for (const hint of femaleHints) {{
-                const v = voices.find(v => v.name.toLowerCase().includes(hint));
-                if (v) return v;
+        function stopAll() {{
+            if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+            if (activeAudio) {{
+                try {{ activeAudio.pause(); }} catch (e) {{}}
+                activeAudio = null;
             }}
-            return voices[0] || null;
+        }}
+
+        function speakChunkedGoogleMn(fullText) {{
+            // 180 тэмдэгтээр тасалж монгол TTS-ээр дараалан унших
+            const words = fullText.split(/\\s+/);
+            const chunks = [];
+            let cur = "";
+            for (const w of words) {{
+                if ((cur + " " + w).length > 175) {{
+                    if (cur) chunks.push(cur.trim());
+                    cur = w;
+                }} else {{
+                    cur += " " + w;
+                }}
+            }}
+            if (cur.trim()) chunks.push(cur.trim());
+
+            let idx = 0;
+            function nextChunk() {{
+                if (idx >= chunks.length) return;
+                const q = encodeURIComponent(chunks[idx]);
+                idx++;
+                const url = "https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=mn&q=" + q;
+                activeAudio = new Audio(url);
+                activeAudio.playbackRate = 1.03;
+                activeAudio.onended = nextChunk;
+                activeAudio.onerror = function() {{
+                    // Хэрэв сүлжээний TTS хаагдсан бол хөтчийн mn-MN хоолой руу шилжинэ
+                    if ("speechSynthesis" in window) {{
+                        const utt = new SpeechSynthesisUtterance(fullText);
+                        utt.lang = "mn-MN";
+                        utt.pitch = 1.22;
+                        utt.rate = 0.98;
+                        window.speechSynthesis.speak(utt);
+                    }}
+                }};
+                activeAudio.play().catch(function() {{
+                    if ("speechSynthesis" in window) {{
+                        const utt = new SpeechSynthesisUtterance(fullText);
+                        utt.lang = "mn-MN";
+                        utt.pitch = 1.22;
+                        window.speechSynthesis.speak(utt);
+                    }}
+                }});
+            }}
+            nextChunk();
         }}
 
         pBtn.addEventListener("click", function() {{
-            if (!("speechSynthesis" in window)) return;
-            window.speechSynthesis.cancel();
-            const utt = new SpeechSynthesisUtterance(txt);
-            const fv = pickFemaleVoice();
-            if (fv) utt.voice = fv;
-            utt.pitch = 1.24;
-            utt.rate = 0.98;
-            window.speechSynthesis.speak(utt);
+            stopAll();
+            const voices = ("speechSynthesis" in window) ? (window.speechSynthesis.getVoices() || []) : [];
+            const mnVoice = voices.find(v => (v.lang || "").toLowerCase().startsWith("mn"));
+            if (mnVoice) {{
+                const utt = new SpeechSynthesisUtterance(txt);
+                utt.voice = mnVoice;
+                utt.lang = "mn-MN";
+                utt.pitch = 1.24;
+                utt.rate = 0.98;
+                window.speechSynthesis.speak(utt);
+            }} else {{
+                speakChunkedGoogleMn(txt);
+            }}
         }});
 
-        sBtn.addEventListener("click", function() {{
-            if ("speechSynthesis" in window) window.speechSynthesis.cancel();
-        }});
+        sBtn.addEventListener("click", stopAll);
     }})();
     </script>
     """
@@ -640,7 +689,17 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 </div>
 
                 <div class="ctrl-box">
-                    <label>2️⃣ Хэсгийн ачааллын түвшин</label>
+                    <label>2️⃣ Замын хэлбэр (Авто / Гар)</label>
+                    <select id="roadShapeSelect">
+                        <option value="auto" selected>🤖 Цэгээр автомат таних</option>
+                        <option value="cross">✚ 4 замын уулзвар</option>
+                        <option value="horizontal">↔️ Хэвтээ шулуун зам</option>
+                        <option value="vertical">↕️ Босоо шулуун зам</option>
+                    </select>
+                </div>
+
+                <div class="ctrl-box">
+                    <label>3️⃣ Хэсгийн ачааллын түвшин</label>
                     <select id="loadLevelSelect">
                         <option value="auto" selected>🤖 Цэгийн байршлаар автомат</option>
                         <option value="heavy">🔴 Их түгжрэл (11.5 км/ц)</option>
@@ -650,7 +709,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 </div>
 
                 <div class="ctrl-box">
-                    <label>3️⃣ УБ Гэрлэн дохио & 4 зүгийн фаз</label>
+                    <label>4️⃣ Гэрлэн дохио & 4 зүгийн фаз</label>
                     <select id="signalModeSelect">
                         <option value="ub_peak">🚦 УБ Оргил (Гол 38с / Туслах 28с)</option>
                         <option value="west_green">⬅️ Баруунаас эхэлж ногоон (40с)</option>
@@ -661,7 +720,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 </div>
 
                 <div class="ctrl-box">
-                    <label>4️⃣ Эргэлт & Чиглэлийн нарийн команд</label>
+                    <label>5️⃣ Эргэлт & Чиглэлийн команд</label>
                     <select id="dirModeSelect">
                         <option value="two_way">4 зүг: Чигээрээ + Баруун/Зүүн (32 зөрчил)</option>
                         <option value="no_left_all">Бүх зүгээс ЗҮҮН эргэлт хориглох (12 зөрчил)</option>
@@ -676,7 +735,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 </div>
 
                 <div class="ctrl-box">
-                    <label>5️⃣ Эгнээ / Машин тохиргоо</label>
+                    <label>6️⃣ Эгнээ / Машин тохиргоо</label>
                     <div class="step-row">
                         <button id="btnLaneMinus" class="mini-step">-2э</button>
                         <span id="laneCountVal" class="step-val">4э • 24м</span>
@@ -756,6 +815,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
         const WEATHER_PENALTY = __WEATHER_PENALTY__;
 
         const loadLevelSel = document.getElementById("loadLevelSelect");
+        const roadShapeSel = document.getElementById("roadShapeSelect");
         const sigModeSel = document.getElementById("signalModeSelect");
         sigModeSel.value = DEFAULT_SIG;
 
@@ -798,6 +858,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             { name: "Багшийн дээд", lat: 47.9188, lon: 106.9260, major: 2, minor: 3, cross: 4, baseAcc: 49, spd: 15.0, shape: "cross" },
             { name: "Энхтайваны гүүр", lat: 47.9102, lon: 106.9185, major: 1, minor: 1, cross: 2, baseAcc: 46, spd: 21.0, shape: "vertical" },
             { name: "Нарны гүүр", lat: 47.9098, lon: 106.8895, major: 1, minor: 1, cross: 2, baseAcc: 44, spd: 24.0, shape: "vertical" },
+            { name: "Нарны зам (Хэвтээ)", lat: 47.9092, lon: 106.9060, major: 1, minor: 2, cross: 3, baseAcc: 43, spd: 22.0, shape: "horizontal" },
             { name: "УИД / Цэцэг төв", lat: 47.9182, lon: 106.9035, major: 2, minor: 4, cross: 5, baseAcc: 41, spd: 17.5, shape: "cross" },
             { name: "120 мянгат", lat: 47.8985, lon: 106.9182, major: 2, minor: 3, cross: 4, baseAcc: 51, spd: 16.0, shape: "cross" },
             { name: "Саппоро", lat: 47.9168, lon: 106.8465, major: 2, minor: 3, cross: 5, baseAcc: 64, spd: 12.5, shape: "cross" },
@@ -881,6 +942,14 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             monTitle.textContent = "🎯 " + liveAreaLabel.textContent + " • " + sTxt;
         }
 
+        function ptSegDist(px, py, x1, y1, x2, y2) {
+            const dx = x2 - x1, dy = y2 - y1;
+            const len2 = dx * dx + dy * dy;
+            let t = len2 === 0 ? 0 : ((px - x1) * dx + (py - y1) * dy) / len2;
+            t = Math.max(0, Math.min(1, t));
+            return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+        }
+
         async function detectRealRoadsAndShape(lat, lon, radMeters) {
             realOsmWays = [];
             try {
@@ -901,25 +970,36 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 });
 
                 const ways = [];
-                let ewSegs = 0;
-                let nsSegs = 0;
                 const cosLat = Math.cos(lat * Math.PI / 180);
+                let bestMajorDist = Infinity;
+                let primaryOrient = null; // "horizontal" | "vertical"
+                let hasCrossMajor = false;
 
                 (data.elements || []).forEach(el => {
                     if (el.type === "way" && el.nodes && el.nodes.length >= 2) {
                         const pts = el.nodes.map(nid => nodes[nid]).filter(Boolean);
                         if (pts.length >= 2) {
                             const hw = (el.tags && el.tags.highway) || "residential";
-                            const isMajor = ["trunk", "primary", "secondary", "tertiary"].includes(hw);
+                            const isMajor = ["trunk", "primary", "secondary"].includes(hw);
                             ways.push({ pts: pts, isMajor: isMajor });
 
                             if (isMajor) {
                                 for (let k = 0; k < pts.length - 1; k++) {
-                                    const dLat = Math.abs(pts[k + 1].lat - pts[k].lat);
-                                    const dLon = Math.abs(pts[k + 1].lon - pts[k].lon) * cosLat;
-                                    if (dLat > dLon * 1.35) nsSegs++;
-                                    else if (dLon > dLat * 1.35) ewSegs++;
-                                    else { nsSegs++; ewSegs++; }
+                                    const x1 = pts[k].lon * cosLat, y1 = pts[k].lat;
+                                    const x2 = pts[k + 1].lon * cosLat, y2 = pts[k + 1].lat;
+                                    const dist = ptSegDist(lon * cosLat, lat, x1, y1, x2, y2) * 111320;
+                                    const dLat = Math.abs(y2 - y1);
+                                    const dLon = Math.abs(x2 - x1);
+                                    const orient = dLon >= dLat ? "horizontal" : "vertical";
+
+                                    if (dist < bestMajorDist) {
+                                        bestMajorDist = dist;
+                                        primaryOrient = orient;
+                                    }
+                                    // Улаан цэгээс 55 метр дотор өөр чиглэлийн гол зам огтлолцож байвал 4 замын уулзвар
+                                    if (dist < 55 && primaryOrient && orient !== primaryOrient) {
+                                        hasCrossMajor = true;
+                                    }
                                 }
                             }
                         }
@@ -932,15 +1012,11 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                     const minr = Math.max(0, realOsmWays.length - maj);
                     document.getElementById("stRoadCounts").textContent = Math.max(1, maj) + " / " + minr;
 
-                    if (nsSegs > 0 && ewSegs === 0) {
-                        roadTopology = "vertical";
-                    } else if (ewSegs > 0 && nsSegs === 0) {
-                        roadTopology = "horizontal";
-                    } else {
-                        roadTopology = "cross";
+                    if (roadShapeSel.value === "auto" && primaryOrient) {
+                        roadTopology = hasCrossMajor ? "cross" : primaryOrient;
+                        updateTopologyLabels();
+                        rebuildSimEntities();
                     }
-                    updateTopologyLabels();
-                    rebuildSimEntities();
                 }
             } catch (e) {}
         }
@@ -957,22 +1033,29 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
 
             let areaName = "";
             let autoSpeed = 18.5;
+            let guessedShape = "cross";
 
-            if (bestD < 0.008) {
+            if (bestD < 0.0055) {
                 areaName = best.name;
                 autoSpeed = best.spd;
-                roadTopology = best.shape;
+                guessedShape = best.shape;
                 zoneBaseAccYr = Math.max(16, Math.round(best.baseAcc * Math.sqrt(radScale)));
                 minorWaysCount = Math.max(1, Math.round(best.minor * radScale));
                 crossingsCount = Math.max(1, Math.round(best.cross * radScale));
             } else {
                 const distFromCenter = Math.hypot(lat - 47.9182, lon - 106.9176);
                 areaName = "УБ хэсэг (" + lat.toFixed(4) + ", " + lon.toFixed(4) + ")";
-                autoSpeed = Math.min(36.0, Math.max(16.5, 16.5 + distFromCenter * 380));
-                roadTopology = "cross";
+                autoSpeed = Math.min(36.0, Math.max(17.5, 17.5 + distFromCenter * 380));
+                guessedShape = "horizontal";
                 zoneBaseAccYr = Math.max(10, Math.round((36 - distFromCenter * 220) * Math.sqrt(radScale)));
                 minorWaysCount = 2;
                 crossingsCount = 2;
+            }
+
+            if (roadShapeSel.value !== "auto") {
+                roadTopology = roadShapeSel.value;
+            } else {
+                roadTopology = guessedShape;
             }
 
             const manualMode = loadLevelSel.value;
@@ -1652,6 +1735,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
         }
 
         radiusSel.addEventListener("change", updateCursorAndCircle);
+        roadShapeSel.addEventListener("change", updateCursorAndCircle);
         loadLevelSel.addEventListener("change", updateCursorAndCircle);
         sigModeSel.addEventListener("change", function() { simSec = 0; });
 
@@ -1944,36 +2028,37 @@ def _build_docx_bytes(title: str, period_label: str, content_text: str) -> bytes
 
 
 def _render_floating_ai_robot(reg_df: pd.DataFrame, summary_rows: dict, categories: dict, period_label: str):
-    """Баруун дээд хэсэгт (Fork цэсний доор) хөвөх GIF дүртэй AI чатбот."""
+    """Баруун дээд хэсэгт (Fork цэсний доор) хөвөх цоолсон GIF дүртэй AI чатбот."""
     gif_data_uri = _load_bot_gif_base64()
 
     if gif_data_uri:
-        btn_bg_css = f"""
+        pseudo_css = f"""
+        div[data-testid="stPopover"] > button::before {{
+            content: "" !important;
+            display: block !important;
+            width: 64px !important;
+            height: 64px !important;
             background-image: url("{gif_data_uri}") !important;
-            background-size: cover !important;
+            background-size: contain !important;
             background-position: center !important;
             background-repeat: no-repeat !important;
-            background-color: #fef08a !important;
-            color: transparent !important;
+        }}
+        div[data-testid="stPopover"] > button > div,
+        div[data-testid="stPopover"] > button p,
+        div[data-testid="stPopover"] > button svg {{
+            display: none !important;
+        }}
         """
-        btn_text_css = """
-        div[data-testid="stPopover"] > button p {
-            opacity: 0 !important;
-            font-size: 1px !important;
-            margin: 0 !important;
-        }
-        """
-        popover_label = " "
+        popover_label = "AI"
     else:
-        btn_bg_css = """
-            background: radial-gradient(circle at 35% 30%, #7dd3fc, #0284c7 68%, #1e3a8a) !important;
-            color: #ffffff !important;
-        """
-        btn_text_css = """
+        pseudo_css = """
         div[data-testid="stPopover"] > button p {
             font-size: 40px !important;
             margin: 0 !important;
             line-height: 1 !important;
+        }
+        div[data-testid="stPopover"] > button svg {
+            display: none !important;
         }
         """
         popover_label = "🤖"
@@ -1991,23 +2076,20 @@ def _render_floating_ai_robot(reg_df: pd.DataFrame, summary_rows: dict, categori
             z-index: 999999 !important;
         }}
         div[data-testid="stPopover"] > button {{
-            width: 72px !important;
-            height: 72px !important;
-            min-width: 72px !important;
+            width: 74px !important;
+            height: 74px !important;
+            min-width: 74px !important;
             padding: 0 !important;
             border-radius: 50% !important;
-            {btn_bg_css}
-            border: 3px solid #fde047 !important;
-            box-shadow: 0 8px 24px rgba(250, 204, 21, 0.55) !important;
+            background: radial-gradient(circle at 35% 30%, #fef9c3, #fde047 65%, #eab308) !important;
+            border: 3px solid #ef4444 !important;
+            box-shadow: 0 8px 24px rgba(250, 204, 21, 0.65) !important;
             display: flex !important;
             align-items: center !important;
             justify-content: center !important;
             overflow: hidden !important;
         }}
-        {btn_text_css}
-        div[data-testid="stPopover"] > button svg {{
-            display: none !important;
-        }}
+        {pseudo_css}
         div[data-testid="stPopover"] > button:hover {{
             transform: scale(1.08);
             border-color: #ffffff !important;
@@ -2023,7 +2105,7 @@ def _render_floating_ai_robot(reg_df: pd.DataFrame, summary_rows: dict, categori
                 "role": "assistant",
                 "content": (
                     f"Сайн байна уу! Би **{period_label}**-ийн ослын статистик болон уулзварын симуляцтай холбогдсон AI туслах байна. "
-                    "Та бичих эсвэл дуу хоолойгоор асуугаад, хариултыг эмэгтэй хоолойгоор сонсож болно."
+                    "Та бичих эсвэл дуу хоолойгоор асуугаад, хариултыг монголоор сонсож болно."
                 ),
             }
         ]
@@ -2095,7 +2177,7 @@ def _render_floating_ai_robot(reg_df: pd.DataFrame, summary_rows: dict, categori
 
 def _render_ai_assistant_section(reg_df: pd.DataFrame, summary_rows: dict, categories: dict, period_label: str):
     st.subheader("📊 Автомат Эрсдэлийн Үнэлгээ & Хийх Ажлын Чиглэл")
-    st.caption("Дэлгэцийн баруун дээд буланд байрлах хөдөлгөөнт дүрс дээр дарж хүссэн үедээ бичих, дуу хоолойгоор асуух болон хариултыг сонсох боломжтой.")
+    st.caption("Дэлгэцийн баруун дээд буланд байрлах хөдөлгөөнт дүрс дээр дарж хүссэн үедээ бичих, дуу хоолойгоор асуух болон хариултыг монголоор сонсох боломжтой.")
 
     context_json = _build_dashboard_context(reg_df, summary_rows, categories, period_label, compact=False)
     risk_meta = _compute_rule_risk_score(reg_df, summary_rows, categories)

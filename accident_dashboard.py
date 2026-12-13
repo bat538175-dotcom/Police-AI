@@ -710,8 +710,8 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 position: absolute;
                 right: 8px;
                 bottom: 8px;
-                width: 320px;
-                height: 245px;
+                width: 325px;
+                height: 250px;
                 z-index: 800;
                 background: rgba(11, 17, 32, 0.98);
                 border: 1.5px solid #ef4444;
@@ -722,8 +722,8 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 flex-direction: column;
             }
             #cornerRadiusMonitor.expanded {
-                width: 405px;
-                height: 295px;
+                width: 410px;
+                height: 300px;
             }
             #cornerRadiusMonitor.hidden { display: none; }
             .mon-hdr {
@@ -910,12 +910,12 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
 
         <div id="mapStage">
             <div id="realMapContainer"></div>
-            <div id="hintPill" class="hint-pill">🚦 Эгнээ нэмэхэд машин нэмэгдэж, 3+ эгнээнд дунд чигээрээ • зах эргэнэ</div>
+            <div id="hintPill" class="hint-pill">🚦 Машинууд уулзвар/тойргоор зөөлөн эргэж, төгсгөлд хүрээд алга болно</div>
 
             <div id="radiusStatsCard">
                 <div><b>Улаан радиус:</b> <span id="stRadLbl">150м</span> (<span id="stRoadShapeLbl">Уулзвар</span>)</div>
                 <div>Хэсгийн суурь хурд: <b id="stZoneSpeed">11.5 км/ц</b></div>
-                <div>Идэвхтэй салаа: <b id="stRoadCounts">4 зүг</b></div>
+                <div>Идэвхтэй салаа: <b id="stRoadCounts">4 зүг • 4 эгнээ</b></div>
                 <div>Гарц / Зөрчил: <b id="stCrossCount">6 / 32</b></div>
             </div>
 
@@ -1333,7 +1333,6 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             initLeafletFallback("📍 GOOGLE_MAPS_API_KEY оруулаагүй тул нөөц зураг ажиллаж байна");
         }
 
-        // Эгнээний тоогоор машин нэмэгдэж, 3+ эгнээнд: зүүн эгнээ зүүн эргэх, дунд чигээрээ, баруун эгнээ баруун эргэх
         function getTurnForLane(laneIdx, totalLanes, mode, carSeq) {
             if (roundaboutMode || activeLegs.length < 3) return "straight";
             let intent = "straight";
@@ -1349,6 +1348,32 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             return intent;
         }
 
+        function spawnSingleCar(idx, mode, lanesPerLeg, staggerSlot) {
+            const legCode = activeLegs[idx % activeLegs.length];
+            const laneIdx = idx % lanesPerLeg;
+            const turnIntent = getTurnForLane(laneIdx, lanesPerLeg, mode, idx);
+            const startDist = Math.min(0.95, 0.35 + staggerSlot * 0.12);
+            return {
+                legCode: legCode,
+                laneIdx: laneIdx,
+                turnIntent: turnIntent,
+                phase: "approach", // "approach" -> "turning" -> "exit"
+                distFrac: startDist,
+                exitFrac: 0.0,
+                turnProgress: 0.0,
+                exitLegCode: legCode,
+                inRing: false,
+                ringAngle: COMPASS_ANGLES[legCode] ?? 0,
+                ringTargetDelta: 0,
+                ringTraversed: 0,
+                speed: 0.07,
+                maxSpeed: 0.15 + (laneIdx * 0.015),
+                stopped: false,
+                waitSec: 0,
+                color: turnIntent === "left" ? "#38bdf8" : (turnIntent === "right" ? "#fbbf24" : "#f8fafc")
+            };
+        }
+
         function rebuildSimEntities() {
             laneValEl.textContent = lanesCount + "э • " + carsCount + "м";
             updateLegSummary();
@@ -1359,29 +1384,23 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             const lanesPerLeg = Math.max(1, Math.floor(lanesCount / 2));
 
             for (let i = 0; i < carsCount; i++) {
-                const legCode = activeLegs[i % activeLegs.length];
-                const laneIdx = i % lanesPerLeg;
                 const slot = Math.floor(i / Math.max(1, activeLegs.length * lanesPerLeg));
-                const distFromCenter = Math.min(0.88, 0.25 + slot * 0.14);
-                const turnIntent = getTurnForLane(laneIdx, lanesPerLeg, mode, i);
-
-                simCars.push({
-                    legCode: legCode,
-                    laneIdx: laneIdx,
-                    lanesPerLeg: lanesPerLeg,
-                    turnIntent: turnIntent,
-                    distFrac: distFromCenter,
-                    inRing: false,
-                    ringAngle: COMPASS_ANGLES[legCode] ?? 0,
-                    ringTargetDelta: 0,
-                    ringTraversed: 0,
-                    speed: 0.05,
-                    maxSpeed: 0.125 + (laneIdx * 0.015),
-                    stopped: false,
-                    waitSec: 0,
-                    color: turnIntent === "left" ? "#38bdf8" : (turnIntent === "right" ? "#fbbf24" : "#f8fafc")
-                });
+                simCars.push(spawnSingleCar(i, mode, lanesPerLeg, slot));
             }
+        }
+
+        function pickExitLegCode(inLegCode, turnIntent) {
+            const idx = activeLegs.indexOf(inLegCode);
+            if (idx === -1 || activeLegs.length === 1) return inLegCode;
+            if (turnIntent === "right") {
+                return activeLegs[(idx - 1 + activeLegs.length) % activeLegs.length];
+            }
+            if (turnIntent === "left") {
+                return activeLegs[(idx + 1) % activeLegs.length];
+            }
+            // Чигээрээ гарах эсрэг талын зүг
+            const oppIdx = (idx + Math.floor(activeLegs.length / 2)) % activeLegs.length;
+            return activeLegs[oppIdx];
         }
 
         function drawIntersectionAndQueue(dt) {
@@ -1389,7 +1408,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             const W = monCanvas.width;
             const H = monCanvas.height;
             const cx = W * 0.5, cy = H * 0.5;
-            const maxReach = Math.min(W, H) * 0.47;
+            const maxReach = Math.min(W, H) * 0.48;
             const lanesPerLeg = Math.max(1, Math.floor(lanesCount / 2));
             const laneWidthPx = Math.max(6, Math.min(11, 5.5 + lanesPerLeg * 1.3));
             const roadW = laneWidthPx * lanesPerLeg * 2;
@@ -1413,7 +1432,6 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 mctx.lineTo(ex, ey);
                 mctx.stroke();
 
-                // Эгнээ хоорондын цагаан тасархай зураас
                 const perp = ang + Math.PI / 2;
                 mctx.strokeStyle = "rgba(226, 232, 240, 0.35)";
                 mctx.lineWidth = 1;
@@ -1427,7 +1445,6 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 }
                 mctx.setLineDash([]);
 
-                // Голын шар тусгаарлагч
                 mctx.strokeStyle = "#facc15";
                 mctx.lineWidth = 1.4;
                 mctx.beginPath();
@@ -1511,7 +1528,12 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             for (let i = 0; i < simCars.length; i++) {
                 const c = simCars[i];
                 const legIdx = activeLegs.indexOf(c.legCode);
-                if (legIdx === -1) continue;
+                if (legIdx === -1) {
+                    const fresh = spawnSingleCar(i, mode, lanesPerLeg, i % 5);
+                    fresh.distFrac = 0.96;
+                    simCars[i] = fresh;
+                    continue;
+                }
 
                 const angIn = COMPASS_ANGLES[c.legCode] ?? 0;
                 const moveAng = angIn + Math.PI;
@@ -1532,17 +1554,22 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 }
 
                 let blockedAhead = false;
-                for (let j = 0; j < simCars.length; j++) {
-                    if (i === j) continue;
-                    const o = simCars[j];
-                    if (o.legCode === c.legCode && o.laneIdx === c.laneIdx && !o.inRing && !c.inRing && o.distFrac < c.distFrac && (c.distFrac - o.distFrac) < 0.16) {
-                        blockedAhead = true;
-                        break;
+                if (c.phase === "approach" && !c.inRing) {
+                    for (let j = 0; j < simCars.length; j++) {
+                        if (i === j) continue;
+                        const o = simCars[j];
+                        if (o.legCode === c.legCode && o.laneIdx === c.laneIdx && o.phase === "approach" && !o.inRing) {
+                            const gap = c.distFrac - o.distFrac;
+                            if (gap > 0 && gap < 0.16) {
+                                blockedAhead = true;
+                                break;
+                            }
+                        }
                     }
                 }
 
                 const stopThreshold = roundaboutMode ? (ringRadius / maxReach) + 0.06 : 0.27;
-                const nearStop = isIntersection && (c.distFrac > stopThreshold && c.distFrac < stopThreshold + 0.06) && !legGreen;
+                const nearStop = isIntersection && (c.phase === "approach") && (c.distFrac > stopThreshold && c.distFrac < stopThreshold + 0.06) && !legGreen;
 
                 if (blockedAhead || nearStop) {
                     c.speed = Math.max(0, c.speed - 0.35 * dt);
@@ -1555,7 +1582,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 }
 
                 waitSum += c.waitSec;
-                spdSum += (c.speed / 0.125) * zoneSpeedKmh;
+                spdSum += (c.speed / 0.15) * zoneSpeedKmh;
 
                 let x = cx, y = cy, drawAng = moveAng;
 
@@ -1563,17 +1590,17 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                     const entryFrac = (ringRadius / maxReach) + 0.02;
                     if (!c.inRing) {
                         c.distFrac -= c.speed * dt;
+                        const rPx = c.distFrac * maxReach;
+                        x = cx + Math.cos(angIn) * rPx + Math.cos(perpAng) * laneLatOff;
+                        y = cy + Math.sin(angIn) * rPx + Math.sin(perpAng) * laneLatOff;
                         if (c.distFrac <= entryFrac) {
                             c.inRing = true;
                             c.ringAngle = angIn;
                             c.ringTraversed = 0;
                             c.ringTargetDelta = Math.PI * (0.75 + (i % 3) * 0.5);
                         }
-                        const rPx = c.distFrac * maxReach;
-                        x = cx + Math.cos(angIn) * rPx + Math.cos(perpAng) * laneLatOff;
-                        y = cy + Math.sin(angIn) * rPx + Math.sin(perpAng) * laneLatOff;
                     } else {
-                        const stepRad = (c.maxSpeed * 2.4) * dt;
+                        const stepRad = (c.speed * 22.0) * dt;
                         c.ringAngle -= stepRad;
                         c.ringTraversed += stepRad;
                         x = cx + Math.cos(c.ringAngle) * ringRadius;
@@ -1581,24 +1608,66 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                         drawAng = c.ringAngle - Math.PI / 2;
                         if (c.ringTraversed >= c.ringTargetDelta) {
                             c.inRing = false;
-                            c.distFrac = 0.94;
-                            c.waitSec = 0;
+                            c.phase = "exit";
+                            c.exitLegCode = pickExitLegCode(c.legCode, "right");
+                            c.exitFrac = (ringRadius / maxReach) + 0.02;
                         }
                     }
                 } else {
-                    c.distFrac -= c.speed * dt;
-                    if (c.distFrac <= 0.04) {
-                        c.distFrac = 0.94;
-                        c.waitSec = 0;
-                    }
-                    const rPx = c.distFrac * maxReach;
-                    x = cx + Math.cos(angIn) * rPx + Math.cos(perpAng) * laneLatOff;
-                    y = cy + Math.sin(angIn) * rPx + Math.sin(perpAng) * laneLatOff;
+                    if (c.phase === "approach") {
+                        c.distFrac -= c.speed * dt;
+                        const rPx = c.distFrac * maxReach;
+                        x = cx + Math.cos(angIn) * rPx + Math.cos(perpAng) * laneLatOff;
+                        y = cy + Math.sin(angIn) * rPx + Math.sin(perpAng) * laneLatOff;
 
-                    // Зүүн эгнээ зүүн тийш, баруун эгнээ баруун тийш уулзварын төвд зөөлөн эргэнэ
-                    if (isIntersection && c.distFrac < 0.22 && c.turnIntent !== "straight") {
-                        const turnFactor = (0.22 - c.distFrac) / 0.22;
-                        drawAng += (c.turnIntent === "right" ? 0.65 : -0.65) * turnFactor;
+                        if (c.distFrac <= 0.14) {
+                            if (isIntersection) {
+                                c.phase = "turning";
+                                c.turnProgress = 0;
+                                c.exitLegCode = pickExitLegCode(c.legCode, c.turnIntent);
+                            } else {
+                                c.phase = "exit";
+                                c.exitLegCode = pickExitLegCode(c.legCode, "straight");
+                                c.exitFrac = 0.14;
+                            }
+                        }
+                    } else if (c.phase === "turning") {
+                        c.turnProgress += (c.speed * 6.5) * dt;
+                        const tP = Math.min(1, c.turnProgress);
+                        const angOut = COMPASS_ANGLES[c.exitLegCode] ?? angIn;
+                        const outMoveAng = angOut;
+                        const outPerp = outMoveAng + Math.PI / 2;
+
+                        const pStartX = cx + Math.cos(angIn) * (0.14 * maxReach) + Math.cos(perpAng) * laneLatOff;
+                        const pStartY = cy + Math.sin(angIn) * (0.14 * maxReach) + Math.sin(perpAng) * laneLatOff;
+                        const pEndX = cx + Math.cos(angOut) * (0.14 * maxReach) + Math.cos(outPerp) * laneLatOff;
+                        const pEndY = cy + Math.sin(angOut) * (0.14 * maxReach) + Math.sin(outPerp) * laneLatOff;
+
+                        x = pStartX + (pEndX - pStartX) * tP;
+                        y = pStartY + (pEndY - pStartY) * tP;
+                        drawAng = Math.atan2(pEndY - pStartY, pEndX - pStartX);
+
+                        if (tP >= 1) {
+                            c.phase = "exit";
+                            c.exitFrac = 0.14;
+                        }
+                    } else {
+                        // Гарч буй замаар өөрийн хурдаар явж самбарын төгсгөлд хүрээд алга болно
+                        c.exitFrac += c.speed * dt;
+                        const angOut = COMPASS_ANGLES[c.exitLegCode] ?? angIn;
+                        const outMoveAng = angOut;
+                        const outPerp = outMoveAng + Math.PI / 2;
+                        const rPx = c.exitFrac * maxReach;
+                        x = cx + Math.cos(angOut) * rPx + Math.cos(outPerp) * laneLatOff;
+                        y = cy + Math.sin(angOut) * rPx + Math.sin(outPerp) * laneLatOff;
+                        drawAng = outMoveAng;
+
+                        if (c.exitFrac >= 1.02) {
+                            const fresh = spawnSingleCar(i, mode, lanesPerLeg, i % 5);
+                            fresh.distFrac = 0.96;
+                            simCars[i] = fresh;
+                            continue;
+                        }
                     }
                 }
 
@@ -1610,7 +1679,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 mctx.lineWidth = 1;
                 mctx.fillRect(-5.0, -2.3, 10, 4.6);
                 mctx.strokeRect(-5.0, -2.3, 10, 4.6);
-                if (Math.floor(simSec * 4) % 2 === 0 && isIntersection && c.turnIntent !== "straight") {
+                if (Math.floor(simSec * 4) % 2 === 0 && isIntersection && c.phase !== "exit" && c.turnIntent !== "straight") {
                     mctx.fillStyle = "#fb923c";
                     mctx.fillRect(3.0, c.turnIntent === "left" ? -3.0 : 1.8, 2.0, 1.3);
                 }
@@ -1749,7 +1818,6 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
         sigModeSel.addEventListener("change", function() { simSec = 0; });
         dirSel.addEventListener("change", rebuildSimEntities);
 
-        // Эгнээ нэмэх/хасахад эгнээ болон машины тоо бодитоор нэмэгдэнэ
         document.getElementById("btnLaneMinus").addEventListener("click", function() {
             lanesCount = Math.max(2, lanesCount - 2);
             carsCount = Math.max(12, carsCount - 6);
@@ -2044,15 +2112,16 @@ def _build_docx_bytes(title: str, period_label: str, content_text: str) -> bytes
     return buf.getvalue()
 
 
-def _render_bottom_right_pikachu_chat(reg_df: pd.DataFrame, summary_rows: dict, categories: dict, period_label: str):
+def _render_floating_pikachu_popover(reg_df: pd.DataFrame, summary_rows: dict, categories: dict, period_label: str):
+    """Хөвөгч Пикачу GIF товч дээр дармагц чатботын цонх нээгддэг виджет."""
     gif_data_uri = _load_bot_gif_base64()
 
     if gif_data_uri:
         btn_style_css = f"""
         div[data-testid="stPopover"] > button {{
-            width: 78px !important;
-            height: 78px !important;
-            min-width: 78px !important;
+            width: 76px !important;
+            height: 76px !important;
+            min-width: 76px !important;
             padding: 0 !important;
             border-radius: 50% !important;
             background-color: #ffffff !important;
@@ -2061,7 +2130,7 @@ def _render_bottom_right_pikachu_chat(reg_df: pd.DataFrame, summary_rows: dict, 
             background-position: center !important;
             background-repeat: no-repeat !important;
             border: 3px solid #facc15 !important;
-            box-shadow: 0 8px 26px rgba(0, 0, 0, 0.45) !important;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45) !important;
             overflow: hidden !important;
         }}
         div[data-testid="stPopover"] > button * {{
@@ -2124,7 +2193,7 @@ def _render_bottom_right_pikachu_chat(reg_df: pd.DataFrame, summary_rows: dict, 
                 "role": "assistant",
                 "content": (
                     f"Сайн байна уу! Би **{period_label}**-ийн ослын статистик болон уулзварын симуляцтай холбогдсон AI туслах байна. "
-                    "Та эндээс шууд бичиж эсвэл дуу хоолойгоор асуугаарай."
+                    "Та бичиж эсвэл дуу хоолойгоор асуугаарай."
                 ),
             }
         ]
@@ -2666,7 +2735,7 @@ def render_accident_dashboard():
     st.divider()
 
     _render_ai_assistant_section(reg_df, summary_rows, categories, period_label)
-    _render_bottom_right_pikachu_chat(reg_df, summary_rows, categories, period_label)
+    _render_floating_pikachu_popover(reg_df, summary_rows, categories, period_label)
 
 
 if __name__ == "__main__":

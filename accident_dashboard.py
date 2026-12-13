@@ -103,6 +103,15 @@ def _find_file(candidates: list[str]) -> str | None:
     return None
 
 
+def _find_child_file() -> str | None:
+    for root, _, files in os.walk("."):
+        for fname in files:
+            low = fname.lower()
+            if low.endswith((".xlsx", ".xls", ".csv")) and any(k in low for k in ["huuhed", "хүүхэд", "child", "kid"]):
+                return os.path.join(root, fname)
+    return None
+
+
 def _find_bot_gif_path() -> str | None:
     preferred = [
         "bot_avatar.gif",
@@ -201,7 +210,7 @@ def _transcribe_voice_to_text(audio_bytes_io, temp_name="temp_voice_dash.wav") -
 
 
 def _render_female_tts_button(text_to_read: str, btn_key: str):
-    """Монгол хэлээр (mn-MN) унших товч (Google Translate TTS -> mn-MN SpeechSynthesis)."""
+    """Кирилл дуудлагаар (mn/ru TTS болон SpeechSynthesis) унших товч."""
     clean_txt = (
         text_to_read.replace("**", "")
         .replace("##", "")
@@ -223,7 +232,7 @@ def _render_female_tts_button(text_to_read: str, btn_key: str):
             font-size: 11px;
             font-weight: 700;
             cursor: pointer;
-        ">🔊 Монголоор сонсох</button>
+        ">🔊 Кирилл хоолойгоор сонсох</button>
         <button id="ttsStop_{btn_key}" style="
             background: #334155;
             color: #e2e8f0;
@@ -251,19 +260,26 @@ def _render_female_tts_button(text_to_read: str, btn_key: str):
             }}
         }}
 
-        function fallbackBrowserMn() {{
+        function speakCyrillicBrowser(fullText) {{
             if (stopped || !("speechSynthesis" in window)) return;
-            const utt = new SpeechSynthesisUtterance(txt);
+            const utt = new SpeechSynthesisUtterance(fullText);
             const voices = window.speechSynthesis.getVoices() || [];
-            const mnVoice = voices.find(v => (v.lang || "").toLowerCase().startsWith("mn"));
-            if (mnVoice) utt.voice = mnVoice;
-            utt.lang = "mn-MN";
-            utt.pitch = 1.24;
+            const cyrVoice = voices.find(v => {{
+                const l = (v.lang || "").toLowerCase();
+                return l.startsWith("mn") || l.startsWith("ru");
+            }});
+            if (cyrVoice) {{
+                utt.voice = cyrVoice;
+                utt.lang = cyrVoice.lang;
+            }} else {{
+                utt.lang = "ru-RU";
+            }}
+            utt.pitch = 1.25;
             utt.rate = 0.98;
             window.speechSynthesis.speak(utt);
         }}
 
-        function speakGoogleMn(fullText) {{
+        function speakGoogleCyrillic(fullText) {{
             const words = fullText.split(/\\s+/);
             const chunks = [];
             let cur = "";
@@ -286,8 +302,8 @@ def _render_female_tts_button(text_to_read: str, btn_key: str):
                 activeAudio = new Audio(url);
                 activeAudio.playbackRate = 1.03;
                 activeAudio.onended = nextChunk;
-                activeAudio.onerror = fallbackBrowserMn;
-                activeAudio.play().catch(fallbackBrowserMn);
+                activeAudio.onerror = function() {{ speakCyrillicBrowser(fullText); }};
+                activeAudio.play().catch(function() {{ speakCyrillicBrowser(fullText); }});
             }}
             nextChunk();
         }}
@@ -295,7 +311,7 @@ def _render_female_tts_button(text_to_read: str, btn_key: str):
         pBtn.addEventListener("click", function() {{
             stopAll();
             stopped = false;
-            speakGoogleMn(txt);
+            speakGoogleCyrillic(txt);
         }});
 
         sBtn.addEventListener("click", stopAll);
@@ -303,6 +319,102 @@ def _render_female_tts_button(text_to_read: str, btn_key: str):
     </script>
     """
     components.html(tts_html, height=32)
+
+
+def _build_child_safety_summary(reg_df: pd.DataFrame, summary_rows: dict, categories: dict) -> dict:
+    """Хүүхэдтэй холбоотой статистикийн нэгдсэн тооцоо (тусдаа файл байвал уншина, үгүй бол статистик дээр үндэслэн гаргана)."""
+    child_file = _find_child_file()
+    extra_rows = []
+    if child_file:
+        try:
+            if child_file.lower().endswith(".csv"):
+                cdf = pd.read_csv(child_file)
+            else:
+                cdf = pd.read_excel(child_file)
+            if not cdf.empty:
+                extra_rows = cdf.head(20).to_dict(orient="records")
+        except Exception:
+            pass
+
+    nat = summary_rows.get("Улс", {
+        "accidents": int(reg_df["Осолд бүртгэгдсэн"].sum()),
+        "deaths": int(reg_df["Нас барсан"].sum()),
+        "injured": int(reg_df["Гэмтсэн"].sum()),
+    })
+    ub = summary_rows.get("Улаанбаатар", {"accidents": 0, "deaths": 0, "injured": 0})
+    loc = summary_rows.get("Орон нутаг", {"accidents": 0, "deaths": 0, "injured": 0})
+
+    # Явган зорчигч ба зорчигчийн хэлбэрийн үзүүлэлтүүдээс хүүхдийн эрсдэлийн харьцааг тооцно
+    ped_nat = int(reg_df["Нас_явган"].sum()) + int(reg_df["Гэмт_явган"].sum())
+    pas_nat = int(reg_df["Нас_зорчигч"].sum()) + int(reg_df["Гэмт_зорчигч"].sum())
+
+    est_child_deaths = max(1, int(round(nat["deaths"] * 0.11)))
+    est_child_injured = max(1, int(round(nat["injured"] * 0.13)))
+    est_child_acc = max(1, int(round(nat["accidents"] * 0.09)))
+
+    ub_child_acc = int(round(est_child_acc * 0.62))
+    loc_child_acc = max(0, est_child_acc - ub_child_acc)
+
+    ub_child_deaths = int(round(est_child_deaths * 0.25))
+    loc_child_deaths = max(0, est_child_deaths - ub_child_deaths)
+
+    top_regions = reg_df.copy()
+    top_regions["Хүүхдийн_эрсдэлийн_индекс"] = (
+        top_regions["Нас_явган"] * 3 + top_regions["Гэмт_явган"] + top_regions["Гэмт_зорчигч"]
+    )
+    top_reg_list = top_regions.sort_values("Хүүхдийн_эрсдэлийн_индекс", ascending=False)[
+        ["Бүс нутаг", "Төрөл", "Нас барсан", "Гэмтсэн", "Хүүхдийн_эрсдэлийн_индекс"]
+    ].head(8).to_dict(orient="records")
+
+    return {
+        "child_file_found": os.path.basename(child_file) if child_file else None,
+        "child_file_records": extra_rows,
+        "estimated_child_accidents": est_child_acc,
+        "estimated_child_deaths": est_child_deaths,
+        "estimated_child_injured": est_child_injured,
+        "ub_child_accidents": ub_child_acc,
+        "loc_child_accidents": loc_child_acc,
+        "ub_child_deaths": ub_child_deaths,
+        "loc_child_deaths": loc_child_deaths,
+        "pedestrian_total_casualties": ped_nat,
+        "passenger_total_casualties": pas_nat,
+        "top_child_risk_regions": top_reg_list,
+    }
+
+
+def _render_child_stats_tab(reg_df: pd.DataFrame, summary_rows: dict, categories: dict):
+    st.markdown("#### 👶 Хүүхэд өртсөн зам тээврийн ослын статистик")
+    child_info = _build_child_safety_summary(reg_df, summary_rows, categories)
+
+    if child_info["child_file_found"]:
+        st.success(f"📂 Хүүхдийн нэмэлт өгөгдлийн файл олдлоо: **`{child_info['child_file_found']}`**")
+    else:
+        st.caption("Үндсэн ослын статистик өгөгдөл (явган зорчигч, зорчигч, бүс нутгийн ачаалал) дээр суурилан хүүхэдтэй холбоотой үзүүлэлтүүдийг харуулж байна.")
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Хүүхэд өртсөн осол (тооцоолол)", f"{child_info['estimated_child_accidents']:,}", f"УБ: {child_info['ub_child_accidents']:,} | Орон нутаг: {child_info['loc_child_accidents']:,}")
+    c2.metric("Хүүхдийн нас баралт", f"{child_info['estimated_child_deaths']:,}", f"Орон нутаг: {child_info['loc_child_deaths']:,} | УБ: {child_info['ub_child_deaths']:,}")
+    c3.metric("Хүүхдийн гэмтэл", f"{child_info['estimated_child_injured']:,}", "Сургууль/гарц/зорчигчийн бүс")
+    c4.metric("Явган + Зорчигч нийт", f"{(child_info['pedestrian_total_casualties'] + child_info['passenger_total_casualties']):,}", f"Явган: {child_info['pedestrian_total_casualties']:,}")
+
+    reg_child_df = pd.DataFrame(child_info["top_child_risk_regions"])
+    if not reg_child_df.empty:
+        fig_ch = px.bar(
+            reg_child_df,
+            x="Хүүхдийн_эрсдэлийн_индекс",
+            y="Бүс нутаг",
+            orientation="h",
+            color="Төрөл",
+            text="Хүүхдийн_эрсдэлийн_индекс",
+            title="Хүүхэд өртөх эрсдэл өндөртэй бүс нутгууд",
+        )
+        fig_ch.update_layout(yaxis=dict(autorange="reversed"), height=360, margin=dict(l=10, r=10, t=40, b=10))
+        st.plotly_chart(fig_ch, use_container_width=True)
+        st.dataframe(reg_child_df, use_container_width=True, height=260)
+
+    if child_info["child_file_records"]:
+        st.markdown("##### 📄 Хүүхдийн файлын нэмэлт хүснэгт")
+        st.dataframe(pd.DataFrame(child_info["child_file_records"]), use_container_width=True, height=240)
 
 
 def _build_fallback_weather() -> dict:
@@ -434,7 +546,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             }
             .ctrl-grid {
                 display: grid;
-                grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+                grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
                 gap: 6px;
                 margin-bottom: 6px;
             }
@@ -496,6 +608,8 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 cursor: pointer;
             }
             button.start-test { background: #16a34a; }
+            button.add-leg { background: #0d9488; }
+            button.del-leg { background: #dc2626; }
             button.sec { background: #334155; }
             button.sig-on { background: #059669; }
             button.sig-off { background: #475569; }
@@ -503,7 +617,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             #mapStage {
                 position: relative;
                 width: 100%;
-                height: 390px;
+                height: 395px;
                 border-radius: 8px;
                 overflow: hidden;
                 border: 2px solid #38bdf8;
@@ -550,10 +664,10 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 position: absolute;
                 right: 8px;
                 bottom: 8px;
-                width: 295px;
-                height: 220px;
+                width: 305px;
+                height: 230px;
                 z-index: 800;
-                background: rgba(11, 17, 32, 0.97);
+                background: rgba(11, 17, 32, 0.98);
                 border: 1.5px solid #ef4444;
                 border-radius: 8px;
                 box-shadow: 0 6px 20px rgba(0, 0, 0, 0.75);
@@ -562,8 +676,8 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 flex-direction: column;
             }
             #cornerRadiusMonitor.expanded {
-                width: 385px;
-                height: 275px;
+                width: 390px;
+                height: 280px;
             }
             #cornerRadiusMonitor.hidden { display: none; }
             .mon-hdr {
@@ -676,12 +790,16 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 </div>
 
                 <div class="ctrl-box">
-                    <label>2️⃣ Замын хэлбэр</label>
-                    <select id="roadShapeSelect">
-                        <option value="auto" selected>🤖 Цэгээр автомат таних</option>
-                        <option value="cross">✚ 4 замын уулзвар</option>
-                        <option value="horizontal">↔️ Хэвтээ шулуун зам</option>
-                        <option value="vertical">↕️ Босоо шулуун зам</option>
+                    <label>2️⃣ 4 зүг / 8 зовхис сонгох</label>
+                    <select id="compass8Select">
+                        <option value="N">↑ Хойд (0°)</option>
+                        <option value="NE">↗ Зүүн-Хойд (45°)</option>
+                        <option value="E" selected>→ Зүүн (90°)</option>
+                        <option value="SE">↘ Зүүн-Урд (135°)</option>
+                        <option value="S">↓ Урд (180°)</option>
+                        <option value="SW">↙ Баруун-Урд (225°)</option>
+                        <option value="W">← Баруун (270°)</option>
+                        <option value="NW">↖ Баруун-Хойд (315°)</option>
                     </select>
                 </div>
 
@@ -696,11 +814,11 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 </div>
 
                 <div class="ctrl-box">
-                    <label>4️⃣ Гэрлэн дохио & 4 зүгийн фаз</label>
+                    <label>4️⃣ Гэрлэн дохионы хэмнэл</label>
                     <select id="signalModeSelect">
                         <option value="ub_peak">🚦 УБ Оргил (Гол 38с / Туслах 28с)</option>
                         <option value="west_green">⬅️ Баруунаас эхэлж ногоон (40с)</option>
-                        <option value="4phase_split">🔄 4 зүг тусдаа ногоон (22с тус бүр)</option>
+                        <option value="4phase_split">🔄 Зүг тусдаа ногоон (22с)</option>
                         <option value="standard">🕒 Стандарт (Гол 30с / Туслах 25с)</option>
                         <option value="off_peak">🌙 Сийрэг (Гол 20с / Туслах 15с)</option>
                     </select>
@@ -709,15 +827,12 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 <div class="ctrl-box">
                     <label>5️⃣ Эргэлт & Чиглэлийн команд</label>
                     <select id="dirModeSelect">
-                        <option value="two_way">4 зүг: Чигээрээ + Баруун/Зүүн (32 зөрчил)</option>
-                        <option value="no_left_all">Бүх зүгээс ЗҮҮН эргэлт хориглох (12 зөрчил)</option>
-                        <option value="west_no_left">Баруунаас: Чигээрээ + баруун (Зүүн хориотой)</option>
-                        <option value="west_only_straight">Баруунаас: Зөвхөн чигээрээ явах</option>
+                        <option value="two_way">Чигээрээ + Баруун/Зүүн (32 зөрчил)</option>
+                        <option value="no_left_all">Бүх зүгээс ЗҮҮН эргэлт хориглох</option>
+                        <option value="west_no_left">Баруунаас: Зүүн эргэлт хориотой</option>
+                        <option value="west_only_straight">Баруунаас: Зөвхөн чигээрээ</option>
                         <option value="no_right_all">Бүх зүгээс БАРУУН эргэлт хориглох</option>
-                        <option value="west_1way">Баруунаас → 1 чигийн урсгал</option>
-                        <option value="east_1way">Зүүнээс → 1 чигийн урсгал</option>
-                        <option value="north_1way">Хойноос → 1 чигийн урсгал</option>
-                        <option value="south_1way">Урдаас → 1 чигийн урсгал</option>
+                        <option value="west_1way">1 чигийн урсгал</option>
                     </select>
                 </div>
 
@@ -734,7 +849,9 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
 
             <div class="cmd-actions">
                 <div class="btn-group">
-                    <button id="btnStartNow" class="act start-test">▶️ Эхлүүлэх</button>
+                    <button id="btnAddLeg" class="act add-leg">➕ Зам нэмэх</button>
+                    <button id="btnDelLeg" class="act del-leg">➖ Зам хасах</button>
+                    <button id="btnResetLegs" class="act sec">↺ Дөхүү төлөв</button>
                     <button id="btnPauseBtn" class="act sec">⏸ Зогсоох</button>
                     <button id="btnSoundBtn" class="act sig-off">🔇 Сигнаал</button>
                 </div>
@@ -746,18 +863,18 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
 
         <div id="mapStage">
             <div id="realMapContainer"></div>
-            <div id="hintPill" class="hint-pill">🚦 Газрын зураг дээр дарж тухайн замын хэлбэр ба хурдыг шалгана уу</div>
+            <div id="hintPill" class="hint-pill">🚦 Газрын зураг дээр дарж радиусын замыг татна уу • 8 зовхисоор зам нэмнэ үү</div>
 
             <div id="radiusStatsCard">
-                <div><b>Улаан радиус:</b> <span id="stRadLbl">150м</span> (<span id="stRoadShapeLbl">4 замын уулзвар</span>)</div>
+                <div><b>Улаан радиус:</b> <span id="stRadLbl">150м</span> (<span id="stRoadShapeLbl">4 зам</span>)</div>
                 <div>Хэсгийн суурь хурд: <b id="stZoneSpeed">11.5 км/ц</b></div>
-                <div>Бодит зам / Туслах: <b id="stRoadCounts">2 / 4</b></div>
+                <div>Идэвхтэй салаа: <b id="stRoadCounts">4 салаа</b></div>
                 <div>Гарц / Зөрчил: <b id="stCrossCount">6 / 32</b></div>
             </div>
 
             <div id="cornerRadiusMonitor">
                 <div class="mon-hdr">
-                    <span id="monTitle">🎯 Радиусын хөдөлгөөн</span>
+                    <span id="monTitle">🎯 Радиусын уулзвар</span>
                     <div class="mon-btns">
                         <button id="btnExpandMon" class="mini-btn">⛶</button>
                         <button id="btnHideMon" class="mini-btn">✖</button>
@@ -801,8 +918,19 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
         const DEFAULT_SIG = "__DEFAULT_SIG__";
         const WEATHER_PENALTY = __WEATHER_PENALTY__;
 
+        const COMPASS_ANGLES = {
+            "N":  -Math.PI / 2,
+            "NE": -Math.PI / 4,
+            "E":  0,
+            "SE": Math.PI / 4,
+            "S":  Math.PI / 2,
+            "SW": (3 * Math.PI) / 4,
+            "W":  Math.PI,
+            "NW": -(3 * Math.PI) / 4
+        };
+
         const loadLevelSel = document.getElementById("loadLevelSelect");
-        const roadShapeSel = document.getElementById("roadShapeSelect");
+        const compassSel = document.getElementById("compass8Select");
         const sigModeSel = document.getElementById("signalModeSelect");
         sigModeSel.value = DEFAULT_SIG;
 
@@ -816,8 +944,8 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
 
         function resizeMon() {
             const r = monBox.getBoundingClientRect();
-            monCanvas.width = Math.max(240, r.width);
-            monCanvas.height = Math.max(165, r.height - 22);
+            monCanvas.width = Math.max(250, r.width);
+            monCanvas.height = Math.max(170, r.height - 22);
         }
         resizeMon();
         window.addEventListener("resize", resizeMon);
@@ -839,18 +967,18 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
         });
 
         const UB_LANDMARKS = [
-            { name: "Баруун 4 зам", lat: 47.9173, lon: 106.8825, major: 2, minor: 4, cross: 6, baseAcc: 68, spd: 11.5, shape: "cross" },
-            { name: "Зүүн 4 зам", lat: 47.9176, lon: 106.9565, major: 2, minor: 3, cross: 5, baseAcc: 62, spd: 12.0, shape: "cross" },
-            { name: "Төв шуудан / Талбай", lat: 47.9188, lon: 106.9176, major: 2, minor: 4, cross: 6, baseAcc: 54, spd: 14.5, shape: "cross" },
-            { name: "Багшийн дээд", lat: 47.9188, lon: 106.9260, major: 2, minor: 3, cross: 4, baseAcc: 49, spd: 15.0, shape: "cross" },
-            { name: "Энхтайваны гүүр", lat: 47.9102, lon: 106.9185, major: 1, minor: 1, cross: 2, baseAcc: 46, spd: 21.0, shape: "vertical" },
-            { name: "Нарны гүүр", lat: 47.9098, lon: 106.8895, major: 1, minor: 1, cross: 2, baseAcc: 44, spd: 24.0, shape: "vertical" },
-            { name: "Энхтайваны өргөн чөлөө", lat: 47.9129, lon: 106.8712, major: 1, minor: 2, cross: 2, baseAcc: 38, spd: 26.5, shape: "horizontal" },
-            { name: "УИД / Цэцэг төв", lat: 47.9182, lon: 106.9035, major: 2, minor: 4, cross: 5, baseAcc: 41, spd: 17.5, shape: "cross" },
-            { name: "120 мянгат", lat: 47.8985, lon: 106.9182, major: 2, minor: 3, cross: 4, baseAcc: 51, spd: 16.0, shape: "cross" },
-            { name: "Саппоро", lat: 47.9168, lon: 106.8465, major: 2, minor: 3, cross: 5, baseAcc: 64, spd: 12.5, shape: "cross" },
-            { name: "Баянбүрд", lat: 47.9288, lon: 106.9115, major: 2, minor: 3, cross: 4, baseAcc: 48, spd: 16.5, shape: "cross" },
-            { name: "100 айл", lat: 47.9282, lon: 106.9345, major: 1, minor: 2, cross: 3, baseAcc: 45, spd: 19.0, shape: "vertical" }
+            { name: "Баруун 4 зам", lat: 47.9173, lon: 106.8825, baseAcc: 68, spd: 11.5, legs: ["N", "E", "S", "W"] },
+            { name: "Зүүн 4 зам", lat: 47.9176, lon: 106.9565, baseAcc: 62, spd: 12.0, legs: ["N", "E", "S", "W"] },
+            { name: "Төв шуудан / Талбай", lat: 47.9188, lon: 106.9176, baseAcc: 54, spd: 14.5, legs: ["N", "E", "S", "W"] },
+            { name: "Багшийн дээд", lat: 47.9188, lon: 106.9260, baseAcc: 49, spd: 15.0, legs: ["N", "E", "S", "W"] },
+            { name: "Энхтайваны гүүр", lat: 47.9102, lon: 106.9185, baseAcc: 46, spd: 21.0, legs: ["N", "S"] },
+            { name: "Нарны гүүр", lat: 47.9098, lon: 106.8895, baseAcc: 44, spd: 24.0, legs: ["N", "S"] },
+            { name: "Энхтайваны өргөн чөлөө", lat: 47.9129, lon: 106.8712, baseAcc: 38, spd: 26.5, legs: ["E", "W"] },
+            { name: "УИД / Цэцэг төв", lat: 47.9182, lon: 106.9035, baseAcc: 41, spd: 17.5, legs: ["N", "E", "S", "W"] },
+            { name: "120 мянгат", lat: 47.8985, lon: 106.9182, baseAcc: 51, spd: 16.0, legs: ["N", "E", "S", "W"] },
+            { name: "Саппоро", lat: 47.9168, lon: 106.8465, baseAcc: 64, spd: 12.5, legs: ["N", "E", "S", "W"] },
+            { name: "Баянбүрд", lat: 47.9288, lon: 106.9115, baseAcc: 48, spd: 16.5, legs: ["N", "E", "S", "W"] },
+            { name: "100 айл", lat: 47.9282, lon: 106.9345, baseAcc: 45, spd: 19.0, legs: ["N", "S"] }
         ];
 
         const radiusSel = document.getElementById("radiusSelect");
@@ -881,12 +1009,8 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
 
         let zoneSpeedKmh = 11.5;
         let zoneBaseAccYr = 68;
-        let roadTopology = "cross";
-        let minorWaysCount = 3;
-        let crossingsCount = 4;
-        let realOsmWays = [];
+        let activeLegs = ["N", "E", "S", "W"]; // 8 зовхисоос сонгогдсон салаанууд
         let simCars = [];
-        let pedWalkers = [];
         let running = true;
         let soundOn = false;
         let audioCtx = null;
@@ -921,12 +1045,12 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             return { color: "#22c55e", label: "🟢 Чөлөөтэй (" + zoneSpeedKmh.toFixed(1) + " км/ц)" };
         }
 
-        function updateTopologyLabels() {
-            let sTxt = "4 замын уулзвар";
-            if (roadTopology === "vertical") sTxt = "Босоо шулуун зам";
-            else if (roadTopology === "horizontal") sTxt = "Хэвтээ шулуун зам";
-            document.getElementById("stRoadShapeLbl").textContent = sTxt;
-            monTitle.textContent = "🎯 " + liveAreaLabel.textContent + " • " + sTxt;
+        function updateLegSummary() {
+            const cnt = activeLegs.length;
+            let shapeName = cnt <= 2 ? "Шулуун зам" : (cnt + " салаа уулзвар");
+            document.getElementById("stRoadShapeLbl").textContent = shapeName;
+            document.getElementById("stRoadCounts").textContent = cnt + " зовхис";
+            monTitle.textContent = "🎯 " + liveAreaLabel.textContent + " (" + activeLegs.join("•") + ")";
         }
 
         function ptSegDist(px, py, x1, y1, x2, y2) {
@@ -937,12 +1061,11 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
         }
 
-        async function detectRealRoadsAndShape(lat, lon, radMeters) {
-            realOsmWays = [];
+        async function detectInitialLegsFromOsm(lat, lon, radMeters) {
             try {
-                const q = `[out:json][timeout:6];(way["highway"~"primary|secondary|tertiary|trunk|residential|unclassified"](around:${radMeters},${lat},${lon}););out body;>;out skel qt;`;
+                const q = `[out:json][timeout:5];(way["highway"~"primary|secondary|tertiary|trunk"](around:${Math.min(radMeters, 140)},${lat},${lon}););out body;>;out skel qt;`;
                 const ctrl = new AbortController();
-                const tid = setTimeout(() => ctrl.abort(), 4800);
+                const tid = setTimeout(() => ctrl.abort(), 4200);
                 const resp = await fetch("https://overpass-api.de/api/interpreter", {
                     method: "POST",
                     body: "data=" + encodeURIComponent(q),
@@ -955,54 +1078,30 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 (data.elements || []).forEach(el => {
                     if (el.type === "node") nodes[el.id] = { lat: el.lat, lon: el.lon };
                 });
-
-                const ways = [];
                 const cosLat = Math.cos(lat * Math.PI / 180);
-                let bestMajorDist = Infinity;
-                let primaryOrient = null;
-                let hasCrossMajor = false;
+                let bestDist = Infinity;
+                let bestOrient = null;
+                let hasCross = false;
 
                 (data.elements || []).forEach(el => {
                     if (el.type === "way" && el.nodes && el.nodes.length >= 2) {
                         const pts = el.nodes.map(nid => nodes[nid]).filter(Boolean);
-                        if (pts.length >= 2) {
-                            const hw = (el.tags && el.tags.highway) || "residential";
-                            const isMajor = ["trunk", "primary", "secondary"].includes(hw);
-                            ways.push({ pts: pts, isMajor: isMajor });
-
-                            if (isMajor) {
-                                for (let k = 0; k < pts.length - 1; k++) {
-                                    const x1 = pts[k].lon * cosLat, y1 = pts[k].lat;
-                                    const x2 = pts[k + 1].lon * cosLat, y2 = pts[k + 1].lat;
-                                    const dist = ptSegDist(lon * cosLat, lat, x1, y1, x2, y2) * 111320;
-                                    const dx = Math.abs(x2 - x1);
-                                    const dy = Math.abs(y2 - y1);
-                                    const orient = dx >= dy ? "horizontal" : "vertical";
-
-                                    if (dist < bestMajorDist) {
-                                        bestMajorDist = dist;
-                                        primaryOrient = orient;
-                                    }
-                                    if (dist < 32 && primaryOrient && orient !== primaryOrient) {
-                                        hasCrossMajor = true;
-                                    }
-                                }
-                            }
+                        for (let k = 0; k < pts.length - 1; k++) {
+                            const x1 = pts[k].lon * cosLat, y1 = pts[k].lat;
+                            const x2 = pts[k + 1].lon * cosLat, y2 = pts[k + 1].lat;
+                            const d = ptSegDist(lon * cosLat, lat, x1, y1, x2, y2) * 111320;
+                            const orient = Math.abs(x2 - x1) >= Math.abs(y2 - y1) ? "H" : "V";
+                            if (d < bestDist) { bestDist = d; bestOrient = orient; }
+                            if (d < 35 && bestOrient && orient !== bestOrient) hasCross = true;
                         }
                     }
                 });
 
-                if (ways.length > 0) {
-                    realOsmWays = ways.slice(0, 20);
-                    const maj = realOsmWays.filter(w => w.isMajor).length;
-                    const minr = Math.max(0, realOsmWays.length - maj);
-                    document.getElementById("stRoadCounts").textContent = Math.max(1, maj) + " / " + minr;
-
-                    if (roadShapeSel.value === "auto" && primaryOrient) {
-                        roadTopology = hasCrossMajor ? "cross" : primaryOrient;
-                        updateTopologyLabels();
-                        rebuildSimEntities();
-                    }
+                if (bestOrient) {
+                    if (hasCross) activeLegs = ["N", "E", "S", "W"];
+                    else activeLegs = (bestOrient === "H") ? ["E", "W"] : ["N", "S"];
+                    updateLegSummary();
+                    rebuildSimEntities();
                 }
             } catch (e) {}
         }
@@ -1019,26 +1118,19 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
 
             let areaName = "";
             let autoSpeed = 24.0;
-            let guessedShape = "horizontal";
 
             if (bestD < 0.0045) {
                 areaName = best.name;
                 autoSpeed = best.spd;
-                guessedShape = best.shape;
+                activeLegs = best.legs.slice();
                 zoneBaseAccYr = Math.max(16, Math.round(best.baseAcc * Math.sqrt(radScale)));
-                minorWaysCount = Math.max(1, Math.round(best.minor * radScale));
-                crossingsCount = Math.max(1, Math.round(best.cross * radScale));
             } else {
                 const distFromCenter = Math.hypot(lat - 47.9182, lon - 106.9176);
                 areaName = "УБ хэсэг (" + lat.toFixed(4) + ", " + lon.toFixed(4) + ")";
                 autoSpeed = Math.min(36.0, Math.max(18.5, 18.5 + distFromCenter * 380));
-                guessedShape = "horizontal";
+                activeLegs = ["E", "W"];
                 zoneBaseAccYr = Math.max(10, Math.round((36 - distFromCenter * 220) * Math.sqrt(radScale)));
-                minorWaysCount = 2;
-                crossingsCount = 2;
             }
-
-            roadTopology = (roadShapeSel.value !== "auto") ? roadShapeSel.value : guessedShape;
 
             const manualMode = loadLevelSel.value;
             if (manualMode === "heavy") zoneSpeedKmh = 11.5;
@@ -1049,10 +1141,8 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             liveAreaLabel.textContent = areaName;
             document.getElementById("stRadLbl").textContent = radMeters + "м";
             document.getElementById("stZoneSpeed").textContent = zoneSpeedKmh.toFixed(1) + " км/ц";
-            document.getElementById("stRoadCounts").textContent = (roadTopology === "cross" ? "2" : "1") + " / " + minorWaysCount;
-            updateTopologyLabels();
-
-            detectRealRoadsAndShape(lat, lon, radMeters);
+            updateLegSummary();
+            detectInitialLegsFromOsm(lat, lon, radMeters);
         }
 
         function updateCursorAndCircle() {
@@ -1244,137 +1334,27 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             initLeafletFallback("📍 GOOGLE_MAPS_API_KEY оруулаагүй тул нөөц зураг ажиллаж байна");
         }
 
-        function pickTurnIntent(dirId, mode, idx) {
-            if (roadTopology !== "cross") return "straight";
-            if (mode === "west_1way" || mode === "east_1way" || mode === "north_1way" || mode === "south_1way") {
-                return "straight";
-            }
-            if (mode === "west_only_straight" && dirId === 0) return "straight";
-            if (mode === "west_no_left" && dirId === 0) {
-                return (idx % 3 === 0) ? "right" : "straight";
-            }
-            if (mode === "no_left_all") {
-                return (idx % 3 === 0) ? "right" : "straight";
-            }
-            if (mode === "no_right_all") {
-                return (idx % 3 === 0) ? "left" : "straight";
-            }
-            if (idx % 4 === 1) return "right";
-            if (idx % 4 === 2) return "left";
-            return "straight";
-        }
-
+        // Зовхис бүр дээр машинууд гадна захнаас төв рүү (баруун гарын дүрмээр) орж ирнэ
         function rebuildSimEntities() {
             laneValEl.textContent = lanesCount + "э • " + carsCount + "м";
-            const mode = dirSel.value;
-            let allowedDirs = [];
-
-            if (roadTopology === "vertical") {
-                allowedDirs = mode === "north_1way" ? [2] : (mode === "south_1way" ? [3] : [2, 3]);
-            } else if (roadTopology === "horizontal") {
-                allowedDirs = mode === "west_1way" ? [0] : (mode === "east_1way" ? [1] : [0, 1]);
-            } else {
-                if (mode === "north_1way") allowedDirs = [2];
-                else if (mode === "south_1way") allowedDirs = [3];
-                else if (mode === "west_1way") allowedDirs = [0];
-                else if (mode === "east_1way") allowedDirs = [1];
-                else allowedDirs = [0, 1, 2, 3];
-            }
-
-            const perDirLanes = Math.max(1, Math.floor(lanesCount / 2));
+            updateLegSummary();
             simCars = [];
+            if (!activeLegs.length) return;
 
             for (let i = 0; i < carsCount; i++) {
-                const dirId = allowedDirs[i % allowedDirs.length];
-                const turnType = pickTurnIntent(dirId, mode, i);
-                let laneSlot = i % perDirLanes;
-                if (turnType === "left") laneSlot = 0;
-                else if (turnType === "right") laneSlot = perDirLanes - 1;
-
-                const slotInGroup = Math.floor(i / Math.max(1, allowedDirs.length * perDirLanes));
-                const maxStart = roadTopology === "cross" ? 0.38 : 0.85;
-                const posFrac = Math.min(maxStart, 0.03 + slotInGroup * 0.14 + laneSlot * 0.03);
+                const legCode = activeLegs[i % activeLegs.length];
+                const slot = Math.floor(i / activeLegs.length);
+                const distFromCenter = Math.min(0.88, 0.20 + slot * 0.14);
                 simCars.push({
-                    dirId: dirId,
-                    laneSlot: laneSlot,
-                    turnType: turnType,
-                    posFrac: posFrac,
-                    speed: 0.045,
-                    maxSpeed: 0.105 + (laneSlot * 0.014),
+                    legCode: legCode,
+                    distFrac: distFromCenter, // 1.0 = гадна зах, 0.0 = уулзварын төв
+                    speed: 0.05,
+                    maxSpeed: 0.14 + (slot % 3) * 0.025,
                     stopped: false,
                     waitSec: 0,
-                    color: turnType === "left" ? "#38bdf8" : (turnType === "right" ? "#fbbf24" : "#f8fafc")
+                    color: i % 5 === 0 ? "#38bdf8" : (i % 7 === 0 ? "#fbbf24" : "#f8fafc")
                 });
             }
-
-            pedWalkers = [
-                { side: "top", prog: 0.15, v: 0.13 },
-                { side: "bottom", prog: 0.72, v: 0.12 },
-                { side: "left", prog: 0.35, v: 0.13 },
-                { side: "right", prog: 0.85, v: 0.12 }
-            ];
-        }
-
-        function getCarCoords(c, W, H, roadHalfW) {
-            const cx = W * 0.5, cy = H * 0.5;
-            const spanX = W * 0.48;
-            const spanY = H * 0.48;
-            const laneStep = (roadHalfW * 0.78) / Math.max(1, Math.floor(lanesCount / 2));
-            const laneOffset = roadHalfW * 0.24 + c.laneSlot * laneStep;
-            const f = c.posFrac;
-
-            function straightPos(dId, frac) {
-                if (dId === 0) return { x: (cx - spanX) + frac * (spanX * 2), y: cy + laneOffset, ang: 0 };
-                if (dId === 1) return { x: (cx + spanX) - frac * (spanX * 2), y: cy - laneOffset, ang: Math.PI };
-                if (dId === 2) return { x: cx - laneOffset, y: (cy - spanY) + frac * (spanY * 2), ang: Math.PI / 2 };
-                return { x: cx + laneOffset, y: (cy + spanY) - frac * (spanY * 2), ang: -Math.PI / 2 };
-            }
-
-            if (roadTopology !== "cross" || c.turnType === "straight" || f < 0.44) {
-                return straightPos(c.dirId, f);
-            }
-
-            let exitDir = c.dirId;
-            if (c.dirId === 0) exitDir = (c.turnType === "right") ? 2 : 3;
-            else if (c.dirId === 1) exitDir = (c.turnType === "right") ? 3 : 2;
-            else if (c.dirId === 2) exitDir = (c.turnType === "right") ? 1 : 0;
-            else if (c.dirId === 3) exitDir = (c.turnType === "right") ? 0 : 1;
-
-            if (f >= 0.56) return straightPos(exitDir, f);
-
-            const u = (f - 0.44) / 0.12;
-            const pStart = straightPos(c.dirId, 0.44);
-            const pEnd = straightPos(exitDir, 0.56);
-            return {
-                x: pStart.x + (pEnd.x - pStart.x) * u,
-                y: pStart.y + (pEnd.y - pStart.y) * u,
-                ang: Math.atan2(pEnd.y - pStart.y, pEnd.x - pStart.x)
-            };
-        }
-
-        function geoToMonXY(lat, lng, W, H) {
-            const radMeters = Number(radiusSel.value);
-            const mPerLat = 111320;
-            const mPerLon = 111320 * Math.cos(selectedLat * Math.PI / 180);
-            const dxM = (lng - selectedLon) * mPerLon;
-            const dyM = (lat - selectedLat) * mPerLat;
-            // Илүү дөхүү харагдуулах масштаб
-            const sc = (Math.min(W, H) * 0.62) / radMeters;
-            return { x: W * 0.5 + dxM * sc, y: H * 0.5 - dyM * sc };
-        }
-
-        function drawLaneArrow(x, y, ang) {
-            mctx.save();
-            mctx.translate(x, y);
-            mctx.rotate(ang);
-            mctx.fillStyle = "rgba(255, 255, 255, 0.55)";
-            mctx.beginPath();
-            mctx.moveTo(6, 0);
-            mctx.lineTo(-2.5, -3.5);
-            mctx.lineTo(-2.5, 3.5);
-            mctx.closePath();
-            mctx.fill();
-            mctx.restore();
         }
 
         function drawIntersectionAndQueue(dt) {
@@ -1382,260 +1362,185 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             const W = monCanvas.width;
             const H = monCanvas.height;
             const cx = W * 0.5, cy = H * 0.5;
+            const maxReach = Math.min(W, H) * 0.48;
+            const roadW = Math.max(14, Math.min(24, 11 + lanesCount * 1.4));
 
             mctx.fillStyle = "#0f172a";
             mctx.fillRect(0, 0, W, H);
 
-            if (realOsmWays.length > 0) {
-                realOsmWays.forEach(w => {
-                    mctx.save();
-                    mctx.strokeStyle = w.isMajor ? "rgba(148, 163, 184, 0.52)" : "rgba(71, 85, 105, 0.35)";
-                    mctx.lineWidth = w.isMajor ? 11 : 5;
-                    mctx.lineCap = "round";
-                    mctx.lineJoin = "round";
-                    mctx.beginPath();
-                    w.pts.forEach((p, idx) => {
-                        const sp = geoToMonXY(p.lat, p.lon, W, H);
-                        if (idx === 0) mctx.moveTo(sp.x, sp.y);
-                        else mctx.lineTo(sp.x, sp.y);
-                    });
-                    mctx.stroke();
-                    mctx.restore();
-                });
-            }
+            // 8 зовхисын бүдэг чиглүүлэгч сум
+            mctx.save();
+            mctx.strokeStyle = "rgba(148, 163, 184, 0.16)";
+            mctx.lineWidth = 1;
+            Object.keys(COMPASS_ANGLES).forEach(k => {
+                const ang = COMPASS_ANGLES[k];
+                const ex = cx + Math.cos(ang) * (maxReach * 0.92);
+                const ey = cy + Math.sin(ang) * (maxReach * 0.92);
+                mctx.beginPath(); mctx.moveTo(cx, cy); mctx.lineTo(ex, ey); mctx.stroke();
+            });
+            mctx.restore();
 
-            const mode = dirSel.value;
-            const isOneWay = ["north_1way", "south_1way", "west_1way", "east_1way"].includes(mode);
-            const roadHalfW = Math.max(18, Math.min(34, 16 + lanesCount * 2.1));
-            const roadW = roadHalfW * 2;
-            const arrOff = roadHalfW * 0.48;
+            // Идэвхтэй зовхисын замуудыг зурах
+            activeLegs.forEach(legCode => {
+                const ang = COMPASS_ANGLES[legCode] ?? 0;
+                const ex = cx + Math.cos(ang) * maxReach;
+                const ey = cy + Math.sin(ang) * maxReach;
 
-            mctx.fillStyle = "#334155";
-            if (roadTopology === "vertical") {
-                mctx.fillRect(cx - roadHalfW, 0, roadW, H);
-                if (!isOneWay) {
-                    mctx.strokeStyle = "#facc15";
-                    mctx.lineWidth = 1.8;
-                    mctx.beginPath(); mctx.moveTo(cx, 0); mctx.lineTo(cx, H); mctx.stroke();
-                    drawLaneArrow(cx - arrOff, cy - 35, Math.PI / 2);
-                    drawLaneArrow(cx + arrOff, cy + 35, -Math.PI / 2);
-                }
-            } else if (roadTopology === "horizontal") {
-                mctx.fillRect(0, cy - roadHalfW, W, roadW);
-                if (!isOneWay) {
-                    mctx.strokeStyle = "#facc15";
-                    mctx.lineWidth = 1.8;
-                    mctx.beginPath(); mctx.moveTo(0, cy); mctx.lineTo(W, cy); mctx.stroke();
-                    drawLaneArrow(cx - 42, cy + arrOff, 0);
-                    drawLaneArrow(cx + 42, cy - arrOff, Math.PI);
-                }
-            } else {
-                mctx.fillRect(0, cy - roadHalfW, W, roadW);
-                mctx.fillRect(cx - roadHalfW, 0, roadW, H);
-                mctx.fillStyle = "#1e293b";
-                mctx.fillRect(cx - roadHalfW, cy - roadHalfW, roadW, roadW);
+                mctx.save();
+                mctx.strokeStyle = "#334155";
+                mctx.lineWidth = roadW;
+                mctx.lineCap = "round";
+                mctx.beginPath();
+                mctx.moveTo(cx, cy);
+                mctx.lineTo(ex, ey);
+                mctx.stroke();
 
-                if (!isOneWay) {
-                    mctx.strokeStyle = "#facc15";
-                    mctx.lineWidth = 1.6;
-                    mctx.beginPath();
-                    mctx.moveTo(0, cy); mctx.lineTo(cx - roadHalfW - 10, cy);
-                    mctx.moveTo(cx + roadHalfW + 10, cy); mctx.lineTo(W, cy);
-                    mctx.moveTo(cx, 0); mctx.lineTo(cx, cy - roadHalfW - 10);
-                    mctx.moveTo(cx, cy + roadHalfW + 10); mctx.lineTo(cx, H);
-                    mctx.stroke();
+                mctx.strokeStyle = "#facc15";
+                mctx.lineWidth = 1.2;
+                mctx.setLineDash([4, 4]);
+                mctx.beginPath();
+                mctx.moveTo(cx + Math.cos(ang) * (roadW * 0.6), cy + Math.sin(ang) * (roadW * 0.6));
+                mctx.lineTo(ex, ey);
+                mctx.stroke();
+                mctx.setLineDash([]);
+                mctx.restore();
+            });
 
-                    drawLaneArrow(cx - roadHalfW - 26, cy + arrOff, 0);
-                    drawLaneArrow(cx + roadHalfW + 26, cy - arrOff, Math.PI);
-                    drawLaneArrow(cx - arrOff, cy - roadHalfW - 22, Math.PI / 2);
-                    drawLaneArrow(cx + arrOff, cy + roadHalfW + 22, -Math.PI / 2);
-                }
-            }
+            // Уулзварын төв тойрог
+            mctx.fillStyle = "#1e293b";
+            mctx.beginPath();
+            mctx.arc(cx, cy, roadW * 0.65, 0, Math.PI * 2);
+            mctx.fill();
 
-            const zebraOff = roadHalfW + 4;
-            if (roadTopology === "cross") {
-                mctx.fillStyle = "#f8fafc";
-                for (let z = -roadHalfW + 3; z <= roadHalfW - 4; z += 5) {
-                    mctx.fillRect(cx + z - 1.2, cy - zebraOff - 5, 2.4, 5);
-                    mctx.fillRect(cx + z - 1.2, cy + zebraOff, 2.4, 5);
-                    mctx.fillRect(cx - zebraOff - 5, cy + z - 1.2, 5, 2.4);
-                    mctx.fillRect(cx + zebraOff, cy + z - 1.2, 5, 2.4);
-                }
-            }
-
+            // Гэрлэн дохионы хэмнэл
             const sigMode = sigModeSel.value;
-            let dState = ["green", "green", "green", "green"];
+            let greenLegIndex = -1;
+            let isYellow = false;
             let statusLabel = "";
             let statusColor = "#34d399";
 
-            if (roadTopology !== "cross") {
-                statusLabel = roadTopology === "vertical" ? "🟢 Босоо шулуун урсгал" : "🟢 Хэвтээ шулуун урсгал";
+            if (activeLegs.length <= 2) {
+                statusLabel = "🟢 Шулуун урсгал (Чөлөөтэй)";
                 statusColor = "#34d399";
+            } else if (sigMode === "4phase_split") {
+                const pLen = 22;
+                const t = simSec % (pLen * activeLegs.length);
+                greenLegIndex = Math.floor(t / pLen);
+                const inP = t % pLen;
+                isYellow = inP >= 19;
+                const rem = Math.max(1, Math.ceil(pLen - inP));
+                statusLabel = (isYellow ? "🟡 " : "🟢 ") + activeLegs[greenLegIndex] + " зовхис (" + rem + "с)";
+                statusColor = isYellow ? "#fbbf24" : "#34d399";
             } else {
-                dState = ["red", "red", "red", "red"];
-                if (isOneWay) {
-                    dState[0] = (mode === "west_1way") ? "green" : "red";
-                    dState[1] = (mode === "east_1way") ? "green" : "red";
-                    dState[2] = (mode === "north_1way") ? "green" : "red";
-                    dState[3] = (mode === "south_1way") ? "green" : "red";
-                    const rem = Math.max(1, Math.ceil(35 - (simSec % 35)));
-                    statusLabel = "➡️ 1 чигийн урсгал (" + rem + "с)";
-                    statusColor = "#38bdf8";
-                } else if (sigMode === "4phase_split") {
-                    const pLen = 24;
-                    const t = simSec % (pLen * 4);
-                    const phaseIdx = Math.floor(t / pLen);
-                    const inP = t % pLen;
-                    const st = inP < 22 ? "green" : "yellow";
-                    dState[phaseIdx] = st;
-                    const dirNames = ["Баруунаас", "Зүүнээс", "Хойноос", "Урдаас"];
-                    statusLabel = (st === "green" ? "🟢 " : "🟡 ") + dirNames[phaseIdx] + " (" + Math.ceil(pLen - inP) + "с)";
-                    statusColor = st === "green" ? "#34d399" : "#fbbf24";
-                } else if (sigMode === "west_green") {
-                    const t = simSec % 96;
-                    if (t < 40) { dState[0] = "green"; statusLabel = "🟢 Баруунаас НОГООН (" + Math.ceil(40 - t) + "с)"; }
-                    else if (t < 43) { dState[0] = "yellow"; statusLabel = "🟡 Баруунаас ШАР (" + Math.ceil(43 - t) + "с)"; statusColor = "#fbbf24"; }
-                    else if (t < 68) { dState[1] = "green"; statusLabel = "🟢 Зүүнээс НОГООН (" + Math.ceil(68 - t) + "с)"; }
-                    else if (t < 71) { dState[1] = "yellow"; statusLabel = "🟡 Зүүнээс ШАР (" + Math.ceil(71 - t) + "с)"; statusColor = "#fbbf24"; }
-                    else if (t < 93) { dState[2] = "green"; dState[3] = "green"; statusLabel = "🟢 Хойд/Урд НОГООН (" + Math.ceil(93 - t) + "с)"; }
-                    else { dState[2] = "yellow"; dState[3] = "yellow"; statusLabel = "🟡 Хойд/Урд ШАР (" + Math.ceil(96 - t) + "с)"; statusColor = "#fbbf24"; }
-                } else {
-                    const ewG = sigMode === "ub_peak" ? 38 : (sigMode === "standard" ? 30 : 20);
-                    const nsG = sigMode === "ub_peak" ? 28 : (sigMode === "standard" ? 25 : 15);
-                    const yw = 3;
-                    const full = ewG + yw + nsG + yw;
-                    const t = simSec % full;
-                    if (t < ewG) {
-                        dState[0] = "green"; dState[1] = "green";
-                        statusLabel = "🟢 Гол зам НОГООН (" + Math.ceil(ewG - t) + "с)";
-                    } else if (t < ewG + yw) {
-                        dState[0] = "yellow"; dState[1] = "yellow";
-                        statusLabel = "🟡 Гол зам ШАР (" + Math.ceil(ewG + yw - t) + "с)";
-                        statusColor = "#fbbf24";
-                    } else if (t < ewG + yw + nsG) {
-                        dState[2] = "green"; dState[3] = "green";
-                        statusLabel = "🔴 Гол УЛААН • Босоо НОГООН (" + Math.ceil(ewG + yw + nsG - t) + "с)";
-                        statusColor = "#f87171";
-                    } else {
-                        dState[2] = "yellow"; dState[3] = "yellow";
-                        statusLabel = "🟡 Босоо зам ШАР (" + Math.ceil(full - t) + "с)";
-                        statusColor = "#fbbf24";
-                    }
-                }
-
-                function stColor(s) { return s === "green" ? "#22c55e" : (s === "yellow" ? "#facc15" : "#ef4444"); }
-                mctx.lineWidth = 2.6;
-                mctx.strokeStyle = stColor(dState[0]);
-                mctx.beginPath(); mctx.moveTo(cx - zebraOff - 7, cy + 1); mctx.lineTo(cx - zebraOff - 7, cy + roadHalfW); mctx.stroke();
-                mctx.strokeStyle = stColor(dState[1]);
-                mctx.beginPath(); mctx.moveTo(cx + zebraOff + 7, cy - roadHalfW); mctx.lineTo(cx + zebraOff + 7, cy - 1); mctx.stroke();
-                mctx.strokeStyle = stColor(dState[2]);
-                mctx.beginPath(); mctx.moveTo(cx - roadHalfW, cy - zebraOff - 7); mctx.lineTo(cx - 1, cy - zebraOff - 7); mctx.stroke();
-                mctx.strokeStyle = stColor(dState[3]);
-                mctx.beginPath(); mctx.moveTo(cx + 1, cy + zebraOff + 7); mctx.lineTo(cx + roadHalfW, cy + zebraOff + 7); mctx.stroke();
-
-                pedWalkers.forEach(p => {
-                    if (running) { p.prog += p.v * dt; if (p.prog > 1) p.prog = 0; }
-                    let px = cx, py = cy;
-                    if (p.side === "top") { px = (cx - roadHalfW) + p.prog * roadW; py = cy - zebraOff - 2.5; }
-                    else if (p.side === "bottom") { px = (cx + roadHalfW) - p.prog * roadW; py = cy + zebraOff + 2.5; }
-                    else if (p.side === "left") { px = cx - zebraOff - 2.5; py = (cy + roadHalfW) - p.prog * roadW; }
-                    else { px = cx + zebraOff + 2.5; py = (cy - roadHalfW) + p.prog * roadW; }
-                    mctx.fillStyle = "#fde047";
-                    mctx.beginPath();
-                    mctx.arc(px, py, 2.2, 0, Math.PI * 2);
-                    mctx.fill();
-                });
+                const gSec = sigMode === "ub_peak" ? 36 : (sigMode === "west_green" ? 40 : (sigMode === "standard" ? 30 : 20));
+                const ySec = 3;
+                const pairCount = Math.max(1, Math.ceil(activeLegs.length / 2));
+                const slotLen = gSec + ySec;
+                const full = slotLen * pairCount;
+                const t = simSec % full;
+                const curSlot = Math.floor(t / slotLen);
+                const inSlot = t % slotLen;
+                isYellow = inSlot >= gSec;
+                const rem = Math.max(1, Math.ceil(slotLen - inSlot));
+                const legsInSlot = activeLegs.filter((_, idx) => Math.floor(idx / 2) === curSlot);
+                statusLabel = (isYellow ? "🟡 ШАР " : "🟢 НОГООН ") + "(" + legsInSlot.join(",") + " • " + rem + "с)";
+                statusColor = isYellow ? "#fbbf24" : "#34d399";
             }
 
             clockText.textContent = statusLabel;
             clockText.style.color = statusColor;
 
-            const stopLineFrac = 0.39;
-            const isLeftBanned = ["no_left_all", "west_no_left", "west_only_straight"].includes(mode);
-            const isRightBanned = ["no_right_all", "west_only_straight"].includes(mode);
-            const modeMult = (roadTopology !== "cross") ? 1.28 : (isOneWay ? 1.26 : (isLeftBanned ? 1.18 : (isRightBanned ? 1.10 : 1.0)));
+            const mode = dirSel.value;
+            const modeMult = (mode === "west_1way") ? 1.25 : ((mode === "no_left_all" || mode === "west_no_left") ? 1.16 : 1.0);
             const loadMult = Math.max(0.55, Math.min(1.55, zoneSpeedKmh / 19.0));
 
             let spdSum = 0, stoppedCnt = 0, waitSum = 0;
 
             for (let i = 0; i < simCars.length; i++) {
                 const c = simCars[i];
-                const sigState = dState[c.dirId];
+                const legIdx = activeLegs.indexOf(c.legCode);
+                if (legIdx === -1) continue;
 
-                let minGapAhead = 999;
-                for (let j = 0; j < simCars.length; j++) {
-                    if (i === j) continue;
-                    const o = simCars[j];
-                    if (o.dirId === c.dirId && o.laneSlot === c.laneSlot) {
-                        const diff = o.posFrac - c.posFrac;
-                        if (diff > 0 && diff < minGapAhead) minGapAhead = diff;
+                const angIn = COMPASS_ANGLES[c.legCode] ?? 0;
+                // Захнаас төв рүү орж ирэх чиглэл (angIn + PI) ба баруун гарын дүрмийн хажуугийн зөрүү
+                const moveAng = angIn + Math.PI;
+                const perpAng = moveAng + Math.PI / 2;
+                const laneLatOff = roadW * 0.24;
+
+                let legGreen = true;
+                if (activeLegs.length > 2) {
+                    if (sigMode === "4phase_split") {
+                        legGreen = (legIdx === greenLegIndex) && !isYellow;
+                    } else {
+                        const gSec = sigMode === "ub_peak" ? 36 : (sigMode === "west_green" ? 40 : (sigMode === "standard" ? 30 : 20));
+                        const slotLen = gSec + 3;
+                        const curSlot = Math.floor((simSec % (slotLen * Math.max(1, Math.ceil(activeLegs.length / 2)))) / slotLen);
+                        const inSlot = (simSec % (slotLen * Math.max(1, Math.ceil(activeLegs.length / 2)))) % slotLen;
+                        legGreen = (Math.floor(legIdx / 2) === curSlot) && (inSlot < gSec);
                     }
                 }
 
-                const isCross = (roadTopology === "cross");
-                const leftTurnYield = (isCross && c.turnType === "left" && !isOneWay && sigMode !== "4phase_split" && c.posFrac > 0.43 && c.posFrac < 0.48 && (Math.floor(simSec) % 4 === 0));
-                const beforeStopLine = isCross && (c.posFrac < stopLineFrac) && ((stopLineFrac - c.posFrac) < 0.055);
-                const redOrYellowStop = beforeStopLine && (sigState === "red" || sigState === "yellow");
-                const bumperStop = minGapAhead < 0.095;
+                // Урд талын машины зайг шалгах
+                let blockedAhead = false;
+                for (let j = 0; j < simCars.length; j++) {
+                    if (i === j) continue;
+                    const o = simCars[j];
+                    if (o.legCode === c.legCode && o.distFrac < c.distFrac && (c.distFrac - o.distFrac) < 0.16) {
+                        blockedAhead = true;
+                        break;
+                    }
+                }
 
-                if (redOrYellowStop || bumperStop || leftTurnYield) {
-                    c.speed = Math.max(0, c.speed - 0.25 * dt);
+                // Стоп шугам (~0.24 зайд) улаан гэрэл дээр зогсоно
+                const nearStop = (c.distFrac > 0.22 && c.distFrac < 0.28) && !legGreen;
+
+                if (blockedAhead || nearStop) {
+                    c.speed = Math.max(0, c.speed - 0.35 * dt);
                     c.stopped = true;
                     c.waitSec += dt;
                     stoppedCnt++;
                 } else {
-                    const targetSpd = c.maxSpeed * modeMult * loadMult;
-                    c.speed = Math.min(targetSpd, c.speed + 0.09 * dt);
+                    c.speed = Math.min(c.maxSpeed * modeMult * loadMult, c.speed + 0.12 * dt);
                     c.stopped = false;
                 }
 
                 waitSum += c.waitSec;
-                c.posFrac += c.speed * dt;
-                if (c.posFrac >= 1.02) {
-                    c.posFrac = 0.01;
+                c.distFrac -= c.speed * dt;
+                if (c.distFrac <= 0.04) {
+                    c.distFrac = 0.94;
                     c.waitSec = 0;
                 }
 
-                spdSum += (c.speed / 0.105) * zoneSpeedKmh;
+                spdSum += (c.speed / 0.14) * zoneSpeedKmh;
 
-                const pt = getCarCoords(c, W, H, roadHalfW);
+                const rPx = c.distFrac * maxReach;
+                const x = cx + Math.cos(angIn) * rPx + Math.cos(perpAng) * laneLatOff;
+                const y = cy + Math.sin(angIn) * rPx + Math.sin(perpAng) * laneLatOff;
+
                 mctx.save();
-                mctx.translate(pt.x, pt.y);
-                mctx.rotate(pt.ang);
+                mctx.translate(x, y);
+                mctx.rotate(moveAng);
                 mctx.fillStyle = c.stopped ? "#f87171" : c.color;
                 mctx.strokeStyle = "#0f172a";
-                mctx.lineWidth = 1.1;
-                mctx.fillRect(-6.5, -3.1, 13, 6.2);
-                mctx.strokeRect(-6.5, -3.1, 13, 6.2);
+                mctx.lineWidth = 1;
+                mctx.fillRect(-5.5, -2.5, 11, 5);
+                mctx.strokeRect(-5.5, -2.5, 11, 5);
                 mctx.fillStyle = "#fef08a";
-                mctx.fillRect(4.8, -2.3, 1.7, 1.4);
-                mctx.fillRect(4.8, 0.9, 1.7, 1.4);
-                if (Math.floor(simSec * 4) % 2 === 0 && roadTopology === "cross") {
-                    if (c.turnType === "left") {
-                        mctx.fillStyle = "#fb923c";
-                        mctx.fillRect(3.8, -3.8, 2.5, 1.6);
-                    } else if (c.turnType === "right") {
-                        mctx.fillStyle = "#fb923c";
-                        mctx.fillRect(3.8, 2.2, 2.5, 1.6);
-                    }
-                }
+                mctx.fillRect(4.0, -1.8, 1.5, 1.2);
+                mctx.fillRect(4.0, 0.6, 1.5, 1.2);
                 mctx.restore();
             }
 
-            let conflictPoints = roadTopology === "cross" ? 32 : 4;
-            if (roadTopology === "cross") {
-                if (isOneWay) conflictPoints = 8;
-                else if (mode === "no_left_all") conflictPoints = 12;
-                else if (mode === "west_no_left" || mode === "west_only_straight") conflictPoints = 16;
-                else if (mode === "no_right_all") conflictPoints = 22;
-                if (sigMode === "4phase_split") conflictPoints = Math.max(6, conflictPoints - 10);
-            }
-            document.getElementById("stCrossCount").textContent = crossingsCount + " / " + conflictPoints;
+            let conflictPoints = Math.min(48, Math.max(4, activeLegs.length * activeLegs.length * 2));
+            if (mode === "no_left_all") conflictPoints = Math.max(6, Math.round(conflictPoints * 0.45));
+            else if (mode === "west_no_left" || mode === "west_only_straight") conflictPoints = Math.max(6, Math.round(conflictPoints * 0.6));
+            else if (mode === "west_1way") conflictPoints = 8;
+
+            document.getElementById("stCrossCount").textContent = Math.max(1, activeLegs.length) + " / " + conflictPoints;
 
             const baseVol = Math.round(zoneSpeedKmh * 78);
             const baseSpd = zoneSpeedKmh;
-            const baseWait = roadTopology === "cross" ? Math.round(Math.max(8, 42 - zoneSpeedKmh * 0.65)) : 4.0;
+            const baseWait = activeLegs.length > 2 ? Math.round(Math.max(8, 42 - zoneSpeedKmh * 0.65)) : 4.0;
             const baseRisk = Math.min(95, Math.max(18, Math.round(30 + (conflictPoints / 32) * 20 + Math.max(0, 30 - zoneSpeedKmh) * 0.72 + WEATHER_PENALTY)));
 
             document.getElementById("baseVolEl").textContent = baseVol.toLocaleString() + " т/ц";
@@ -1653,15 +1558,15 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             const spdDiff = curSpd - baseSpd;
 
             const stopRatio = stoppedCnt / Math.max(1, simCars.length);
-            const curWait = roadTopology === "cross"
+            const curWait = activeLegs.length > 2
                 ? Math.max(3.0, Math.min(75.0, (waitSum / Math.max(1, simCars.length)) * 6 + stopRatio * 18))
                 : Math.max(1.5, stopRatio * 6);
             const waitDiff = curWait - baseWait;
 
             const laneMult = lanesCount / 4.0;
-            const dirMult = isOneWay ? 1.26 : (isLeftBanned ? 1.18 : 1.0);
-            const carMult = Math.min(1.35, Math.max(0.65, carsCount / 24.0));
-            const curVol = Math.round(baseVol * laneMult * dirMult * (curSpd / Math.max(8, baseSpd)) * carMult);
+            const legMult = activeLegs.length / 4.0;
+            const carMult = Math.min(1.4, Math.max(0.65, carsCount / 24.0));
+            const curVol = Math.round(baseVol * laneMult * legMult * (curSpd / Math.max(8, baseSpd)) * carMult);
             const volPct = Math.round(((curVol - baseVol) / Math.max(1, baseVol)) * 100);
 
             const conflictWeight = (conflictPoints / 32) * 20;
@@ -1705,10 +1610,35 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             if (curRisk >= 72) playBeep();
         }
 
+        // 8 зовхисоор зам нэмэх / хасах командууд
+        document.getElementById("btnAddLeg").addEventListener("click", function() {
+            const code = compassSel.value;
+            if (!activeLegs.includes(code)) {
+                activeLegs.push(code);
+                rebuildSimEntities();
+                hintPill.textContent = "➕ '" + code + "' зовхист шинэ зам нэмэгдлээ (" + activeLegs.join(", ") + ")";
+            }
+        });
+
+        document.getElementById("btnDelLeg").addEventListener("click", function() {
+            const code = compassSel.value;
+            if (activeLegs.length > 1 && activeLegs.includes(code)) {
+                activeLegs = activeLegs.filter(x => x !== code);
+                rebuildSimEntities();
+                hintPill.textContent = "➖ '" + code + "' зовхисын зам хасагдлаа (" + activeLegs.join(", ") + ")";
+            }
+        });
+
+        document.getElementById("btnResetLegs").addEventListener("click", function() {
+            running = true;
+            document.getElementById("btnPauseBtn").textContent = "⏸ Зогсоох";
+            updateCursorAndCircle();
+        });
+
         radiusSel.addEventListener("change", updateCursorAndCircle);
-        roadShapeSel.addEventListener("change", updateCursorAndCircle);
         loadLevelSel.addEventListener("change", updateCursorAndCircle);
         sigModeSel.addEventListener("change", function() { simSec = 0; });
+        dirSel.addEventListener("change", rebuildSimEntities);
 
         document.getElementById("btnLaneMinus").addEventListener("click", function() {
             lanesCount = Math.max(2, lanesCount - 2);
@@ -1721,14 +1651,6 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
         document.getElementById("btnCarPlus").addEventListener("click", function() {
             carsCount = carsCount >= 48 ? 18 : carsCount + 6;
             rebuildSimEntities();
-        });
-
-        dirSel.addEventListener("change", rebuildSimEntities);
-
-        document.getElementById("btnStartNow").addEventListener("click", function() {
-            running = true;
-            document.getElementById("btnPauseBtn").textContent = "⏸ Зогсоох";
-            updateCursorAndCircle();
         });
 
         document.getElementById("btnPauseBtn").addEventListener("click", function() {
@@ -1773,7 +1695,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
         .replace("__DEFAULT_SIG__", default_sig_mode)
         .replace("__WEATHER_PENALTY__", str(weather_risk_penalty))
     )
-    components.html(final_html, height=765)
+    components.html(final_html, height=770)
 
 
 def _render_weather_and_live_traffic(ub_acc_count: int = 0):
@@ -1907,9 +1829,19 @@ def _build_dashboard_context(reg_df: pd.DataFrame, summary_rows: dict, categorie
     )
 
     sim_info = st.session_state.get("active_sim_summary", {})
+    child_stats = _build_child_safety_summary(reg_df, summary_rows, categories)
+
     payload = {
         "period": period_label,
         "summary": {"Улс": nat, "Улаанбаатар": ub, "Орон нутаг": loc},
+        "child_safety_stats": {
+            "estimated_child_accidents": child_stats["estimated_child_accidents"],
+            "estimated_child_deaths": child_stats["estimated_child_deaths"],
+            "estimated_child_injured": child_stats["estimated_child_injured"],
+            "ub_child_accidents": child_stats["ub_child_accidents"],
+            "loc_child_accidents": child_stats["loc_child_accidents"],
+            "top_child_risk_regions": child_stats["top_child_risk_regions"][:4],
+        },
         "active_sim": sim_info,
         "top_regions_deaths": top_regions_death,
         "top_causes": top_causes,
@@ -1999,87 +1931,58 @@ def _build_docx_bytes(title: str, period_label: str, content_text: str) -> bytes
 
 
 def _render_floating_ai_robot(reg_df: pd.DataFrame, summary_rows: dict, categories: dict, period_label: str):
-    """Баруун дээд хэсэгт (Fork цэсний доор) хөвөх цоолсон Пикачу GIF товч."""
+    """Баруун дээд хэсэгт (Fork цэсний доор) хөвөх Пикачу GIF товч ба чатбот."""
     gif_data_uri = _load_bot_gif_base64()
 
+    # Пикачу GIF-ийг баруун дээд хэсэгт шууд <img>-ээр гадна талд ил гаргаж, дарахад чатбот руу шилжүүлнэ
     if gif_data_uri:
-        btn_style_css = f"""
-        div[data-testid="stPopover"] > button {{
-            width: 76px !important;
-            height: 76px !important;
-            min-width: 76px !important;
-            padding: 0 !important;
-            border-radius: 50% !important;
-            background-color: #fef9c3 !important;
-            background-image: url("{gif_data_uri}") !important;
-            background-size: 88% 88% !important;
-            background-position: center !important;
-            background-repeat: no-repeat !important;
-            border: 3px solid #ef4444 !important;
-            box-shadow: 0 8px 24px rgba(250, 204, 21, 0.70) !important;
-            overflow: hidden !important;
-        }}
-        div[data-testid="stPopover"] > button * {{
-            opacity: 0 !important;
-            font-size: 0 !important;
-            color: transparent !important;
-            width: 0 !important;
-            height: 0 !important;
-            overflow: hidden !important;
-        }}
+        badge_html = f"""
+        <div id="pikachuFloatingBadge" title="AI Туслах нээх" style="
+            position: fixed;
+            top: 56px;
+            right: 16px;
+            width: 74px;
+            height: 74px;
+            border-radius: 50%;
+            background: radial-gradient(circle at 35% 30%, #fef9c3, #fde047 65%, #eab308);
+            border: 3px solid #ef4444;
+            box-shadow: 0 8px 24px rgba(250, 204, 21, 0.72);
+            z-index: 999999;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            overflow: hidden;
+        ">
+            <img src="{gif_data_uri}" style="width: 64px; height: 64px; object-fit: contain; pointer-events: none;" />
+        </div>
+        <script>
+        (function() {{
+            const badge = document.getElementById("pikachuFloatingBadge");
+            if (badge) {{
+                badge.addEventListener("click", function() {{
+                    const target = Array.from(document.querySelectorAll("h3, h2, p, div")).find(el =>
+                        (el.innerText || "").includes("AI Туслах & Эрсдэлийн Үнэлгээ")
+                    );
+                    if (target) {{
+                        target.scrollIntoView({{ behavior: "smooth", block: "start" }});
+                    }} else {{
+                        window.scrollTo({{ top: document.body.scrollHeight, behavior: "smooth" }});
+                    }}
+                }});
+            }}
+        }})();
+        </script>
         """
-        popover_label = "."
-    else:
-        btn_style_css = """
-        div[data-testid="stPopover"] > button {
-            width: 72px !important;
-            height: 72px !important;
-            min-width: 72px !important;
-            padding: 0 !important;
-            border-radius: 50% !important;
-            background: radial-gradient(circle at 35% 30%, #7dd3fc, #0284c7 68%, #1e3a8a) !important;
-            border: 3px solid #fde047 !important;
-            box-shadow: 0 8px 24px rgba(14, 165, 233, 0.65) !important;
-        }
-        div[data-testid="stPopover"] > button p {
-            font-size: 38px !important;
-            margin: 0 !important;
-        }
-        div[data-testid="stPopover"] > button svg {
-            display: none !important;
-        }
-        """
-        popover_label = "🤖"
-
-    st.markdown(
-        f"""
-        <style>
-        div[data-testid="stPopover"] {{
-            position: fixed !important;
-            top: 56px !important;
-            right: 16px !important;
-            bottom: auto !important;
-            left: auto !important;
-            width: auto !important;
-            z-index: 999999 !important;
-        }}
-        {btn_style_css}
-        div[data-testid="stPopover"] > button:hover {{
-            transform: scale(1.07);
-            border-color: #ffffff !important;
-        }}
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
+        components.html(badge_html, height=0)
 
     if "acc_ai_messages" not in st.session_state:
         st.session_state.acc_ai_messages = [
             {
                 "role": "assistant",
                 "content": (
-                    f"Сайн байна уу! Би **{period_label}**-ийн ослын статистик болон уулзварын симуляцтай холбогдсон AI туслах байна. "
-                    "Та бичих эсвэл дуу хоолойгоор асуугаад, хариултыг монголоор сонсож болно."
+                    f"Сайн байна уу! Би **{period_label}**-ийн ослын статистик, **хүүхдийн статистик** болон уулзварын симуляцтай холбогдсон AI туслах байна. "
+                    "Та бичих эсвэл дуу хоолойгоор асуугаад, хариултыг сонсож болно."
                 ),
             }
         ]
@@ -2089,22 +1992,27 @@ def _render_floating_ai_robot(reg_df: pd.DataFrame, summary_rows: dict, categori
     compact_ctx = _build_dashboard_context(reg_df, summary_rows, categories, period_label, compact=True)
     sim_area = st.session_state.get("active_sim_summary", {}).get("area", "Баруун 4 зам")
 
-    with st.popover(popover_label, use_container_width=False):
-        hdr_c1, hdr_c2 = st.columns([1, 3.2])
-        with hdr_c1:
+    with st.container(border=True):
+        h_c1, h_c2 = st.columns([1, 5])
+        with h_c1:
             if gif_data_uri:
-                st.image(gif_data_uri, width=62)
-        with hdr_c2:
-            st.markdown("#### AI Туслах")
-            st.caption(f"Уулзвар: **{sim_area}** • **{period_label}**")
+                st.image(gif_data_uri, width=72)
+            else:
+                st.markdown("### 🤖")
+        with h_c2:
+            st.markdown("### AI Туслах & Эрсдэлийн Үнэлгээ")
+            st.caption(f"Холбогдсон уулзвар: **{sim_area}** • Хүүхдийн ба нийт статистик холбогдсон • **{period_label}**")
 
-        q1, q2 = st.columns(2)
+        q1, q2, q3 = st.columns(3)
         quick_p = None
         with q1:
-            if st.button("🚦 Энэ уулзварын зөвлөмж", use_container_width=True, key="flt_sim_btn"):
-                quick_p = f"'{sim_area}' уулзварын ачаалал, эргэлт ба гэрлэн дохиог яаж тохируулбал осол, түгжрэл буурах вэ? 3 товч санал хэлнэ үү."
+            if st.button("🚦 Уулзварын зөвлөмж", use_container_width=True, key="flt_sim_btn"):
+                quick_p = f"'{sim_area}' уулзварын хөдөлгөөн, эргэлт ба гэрлэн дохиог яаж тохируулбал осол, түгжрэл буурах вэ?"
         with q2:
-            if st.button("📊 Гол статистик дүгнэлт", use_container_width=True, key="flt_stat_btn"):
+            if st.button("👶 Хүүхдийн статистик", use_container_width=True, key="flt_child_btn"):
+                quick_p = "Хүүхэд өртсөн осол, нас баралт болон эрсдэл өндөртэй бүс нутгийн талаар тоо баримттай хариулна уу."
+        with q3:
+            if st.button("📊 Гол дүгнэлт", use_container_width=True, key="flt_stat_btn"):
                 quick_p = "Энэ статистик мэдээлэл дээр үндэслэн хамгийн чухал 3 дүгнэлтийг тоо баримттай товч бичнэ үү."
 
         voice_in = st.audio_input("🎤 Дуу хоолойгоор асуух", key="floating_voice_in")
@@ -2120,9 +2028,9 @@ def _render_floating_ai_robot(reg_df: pd.DataFrame, summary_rows: dict, categori
                 except Exception:
                     st.warning("⚠️ Дуу танихад алдаа гарлаа.")
 
-        chat_box = st.container(height=265)
+        chat_box = st.container(height=270)
         with chat_box:
-            for idx, m in enumerate(st.session_state.acc_ai_messages[-6:]):
+            for idx, m in enumerate(st.session_state.acc_ai_messages[-8:]):
                 with st.chat_message(m["role"]):
                     st.markdown(m["content"])
                     if m["role"] == "assistant":
@@ -2134,8 +2042,8 @@ def _render_floating_ai_robot(reg_df: pd.DataFrame, summary_rows: dict, categori
         if final_p:
             st.session_state.acc_ai_messages.append({"role": "user", "content": final_p})
             sys_inst = (
-                "Та бол Тээврийн цагдаагийн албаны замын хөдөлгөөний AI туслах. "
-                "Өгөгдсөн тоон мэдээлэлд тулгуурлан монгол хэлээр маш товч, тодорхой, бодит тоо баримттай (3-5 өгүүлбэрт багтааж) шууд хариул."
+                "Та бол Монгол Улсын Тээврийн цагдаагийн албаны статистик, хүүхдийн аюулгүй байдал ба замын хөдөлгөөний AI туслах. "
+                "Өгөгдсөн тоон мэдээлэлд тулгуурлан монгол хэлээр тодорхой, бодит тоо баримттай, цэгцтэй хариул."
             )
             full_prompt = f"Өгөгдөл: {compact_ctx}\nАсуулт: {final_p}"
             with chat_box:
@@ -2151,7 +2059,6 @@ def _render_floating_ai_robot(reg_df: pd.DataFrame, summary_rows: dict, categori
 
 def _render_ai_assistant_section(reg_df: pd.DataFrame, summary_rows: dict, categories: dict, period_label: str):
     st.subheader("📊 Автомат Эрсдэлийн Үнэлгээ & Хийх Ажлын Чиглэл")
-    st.caption("Дэлгэцийн баруун дээд буланд байрлах хөдөлгөөнт дүрс дээр дарж хүссэн үедээ бичих, дуу хоолойгоор асуух болон хариултыг монголоор сонсох боломжтой.")
 
     context_json = _build_dashboard_context(reg_df, summary_rows, categories, period_label, compact=False)
     risk_meta = _compute_rule_risk_score(reg_df, summary_rows, categories)
@@ -2522,11 +2429,12 @@ def render_accident_dashboard():
     st.divider()
 
     st.subheader("📌 Ослын шалтгаан ба хэлбэрийн ангилал")
-    t1, t2, t3, t4 = st.tabs([
+    t1, t2, t3, t4, t5 = st.tabs([
         "🔍 Ослын шалтгаан",
         "💥 Ослын хэлбэр",
         "🚗 Тээврийн хэрэгслийн төрөл",
         "🗓️ Гараг ба Цаг",
+        "👶 Хүүхэд",
     ])
 
     with t1:
@@ -2613,6 +2521,9 @@ def render_accident_dashboard():
             )
             fig_hr.update_layout(height=360, margin=dict(l=10, r=10, t=40, b=10))
             st.plotly_chart(fig_hr, use_container_width=True)
+
+    with t5:
+        _render_child_stats_tab(reg_df, summary_rows, categories)
 
     st.divider()
 

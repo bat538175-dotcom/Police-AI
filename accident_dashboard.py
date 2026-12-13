@@ -1,3 +1,4 @@
+import base64
 import io
 import json
 import os
@@ -102,6 +103,47 @@ def _find_file(candidates: list[str]) -> str | None:
     return None
 
 
+def _find_bot_gif_path() -> str | None:
+    preferred = [
+        "bot_avatar.gif",
+        "assets/bot_avatar.gif",
+        "pikachu_bot.gif",
+    ]
+    for p in preferred:
+        if os.path.exists(p):
+            return p
+
+    gif_candidates = []
+    for root, _, files in os.walk("."):
+        for fname in files:
+            low = fname.lower()
+            if low.endswith(".gif") and "тца" not in low:
+                full_p = os.path.join(root, fname)
+                try:
+                    mtime = os.path.getmtime(full_p)
+                except Exception:
+                    mtime = 0
+                gif_candidates.append((mtime, full_p))
+
+    if gif_candidates:
+        gif_candidates.sort(key=lambda x: x[0], reverse=True)
+        return gif_candidates[0][1]
+    return None
+
+
+@st.cache_data(show_spinner=False)
+def _load_bot_gif_base64() -> str | None:
+    path = _find_bot_gif_path()
+    if not path:
+        return None
+    try:
+        with open(path, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode("utf-8")
+        return f"data:image/gif;base64,{b64}"
+    except Exception:
+        return None
+
+
 def _get_secret_or_env(key_name: str) -> str:
     try:
         if key_name in st.secrets and str(st.secrets[key_name]).strip():
@@ -128,7 +170,7 @@ def _call_gemini(prompt: str, system_instruction: str, fast_mode: bool = False) 
         return "⚠️ `google-genai` сан суугаагүй байна. `requirements.txt` файлд `google-genai` нэмж дахин ачаална уу."
 
     client = genai.Client(api_key=api_key)
-    models_to_try = ["gemini-2.5-flash-lite", "gemini-2.5-flash"] if fast_mode else ["gemini-2.5-flash", "gemini-2.5-flash-lite"]
+    models_to_try = ["gemini-3.5-flash-lite", "gemini-3.8-flash"]
     last_err = None
     for model_name in models_to_try:
         try:
@@ -159,7 +201,6 @@ def _transcribe_voice_to_text(audio_bytes_io, temp_name="temp_voice_dash.wav") -
 
 
 def _render_female_tts_button(text_to_read: str, btn_key: str):
-    """AI хариултыг эмэгтэй хүний дуу хоолойгоор унших хөнгөн HTML/JS товч."""
     clean_txt = (
         text_to_read.replace("**", "")
         .replace("##", "")
@@ -214,7 +255,7 @@ def _render_female_tts_button(text_to_read: str, btn_key: str):
             const utt = new SpeechSynthesisUtterance(txt);
             const fv = pickFemaleVoice();
             if (fv) utt.voice = fv;
-            utt.pitch = 1.24; // Эмэгтэй хүний зөөлөн, тод өнгө
+            utt.pitch = 1.24;
             utt.rate = 0.98;
             window.speechSynthesis.speak(utt);
         }});
@@ -792,7 +833,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
 
         let zoneSpeedKmh = 11.5;
         let zoneBaseAccYr = 68;
-        let roadTopology = "cross"; // "cross" | "vertical" | "horizontal"
+        let roadTopology = "cross";
         let minorWaysCount = 3;
         let crossingsCount = 4;
         let realOsmWays = [];
@@ -925,7 +966,6 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 minorWaysCount = Math.max(1, Math.round(best.minor * radScale));
                 crossingsCount = Math.max(1, Math.round(best.cross * radScale));
             } else {
-                // Төвөөс холдох тусам түгжрэл багасаж хурд бодитоор өснө (22 - 36 км/ц)
                 const distFromCenter = Math.hypot(lat - 47.9182, lon - 106.9176);
                 areaName = "УБ хэсэг (" + lat.toFixed(4) + ", " + lon.toFixed(4) + ")";
                 autoSpeed = Math.min(36.0, Math.max(16.5, 16.5 + distFromCenter * 380));
@@ -1280,7 +1320,6 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             mctx.fillStyle = "#0f172a";
             mctx.fillRect(0, 0, W, H);
 
-            // Бодит OSM замын сүлжээг арын давхаргад зурах
             if (realOsmWays.length > 0) {
                 realOsmWays.forEach(w => {
                     mctx.save();
@@ -1299,7 +1338,6 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 });
             }
 
-            // Улаан радиусын хүрээ
             mctx.strokeStyle = "rgba(239, 68, 68, 0.45)";
             mctx.lineWidth = 1.3;
             mctx.setLineDash([4, 4]);
@@ -1314,7 +1352,6 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             const roadW = roadHalfW * 2;
             const arrOff = roadHalfW * 0.48;
 
-            // Замын хэлбэрээс хамаарч зурна: Босоо шулуун / Хэвтээ шулуун / 4 замын уулзвар
             mctx.fillStyle = "#334155";
             if (roadTopology === "vertical") {
                 mctx.fillRect(cx - roadHalfW, 0, roadW, H);
@@ -1372,7 +1409,6 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 }
             }
 
-            // Гэрлэн дохионы төлөв
             const sigMode = sigModeSel.value;
             let dState = ["green", "green", "green", "green"];
             let statusLabel = "";
@@ -1461,7 +1497,6 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             clockText.textContent = statusLabel;
             clockText.style.color = statusColor;
 
-            // Машинуудын хөдөлгөөн
             const stopLineFrac = 0.39;
             const isLeftBanned = ["no_left_all", "west_no_left", "west_only_straight"].includes(mode);
             const isRightBanned = ["no_right_all", "west_only_straight"].includes(mode);
@@ -1544,7 +1579,6 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             }
             document.getElementById("stCrossCount").textContent = crossingsCount + " / " + conflictPoints;
 
-            // Тухайн цэгээс шууд хамаарах суурь ба шинэ харьцуулалт
             const baseVol = Math.round(zoneSpeedKmh * 78);
             const baseSpd = zoneSpeedKmh;
             const baseWait = roadTopology === "cross" ? Math.round(Math.max(8, 42 - zoneSpeedKmh * 0.65)) : 4.0;
@@ -1910,11 +1944,44 @@ def _build_docx_bytes(title: str, period_label: str, content_text: str) -> bytes
 
 
 def _render_floating_ai_robot(reg_df: pd.DataFrame, summary_rows: dict, categories: dict, period_label: str):
-    """Баруун дээд хэсэгт (Fork цэсний доор) хөвөх том дугуй царайтай хөөрхөн AI Робот толгой."""
-    st.markdown(
+    """Баруун дээд хэсэгт (Fork цэсний доор) хөвөх GIF дүртэй AI чатбот."""
+    gif_data_uri = _load_bot_gif_base64()
+
+    if gif_data_uri:
+        btn_bg_css = f"""
+            background-image: url("{gif_data_uri}") !important;
+            background-size: cover !important;
+            background-position: center !important;
+            background-repeat: no-repeat !important;
+            background-color: #fef08a !important;
+            color: transparent !important;
         """
+        btn_text_css = """
+        div[data-testid="stPopover"] > button p {
+            opacity: 0 !important;
+            font-size: 1px !important;
+            margin: 0 !important;
+        }
+        """
+        popover_label = " "
+    else:
+        btn_bg_css = """
+            background: radial-gradient(circle at 35% 30%, #7dd3fc, #0284c7 68%, #1e3a8a) !important;
+            color: #ffffff !important;
+        """
+        btn_text_css = """
+        div[data-testid="stPopover"] > button p {
+            font-size: 40px !important;
+            margin: 0 !important;
+            line-height: 1 !important;
+        }
+        """
+        popover_label = "🤖"
+
+    st.markdown(
+        f"""
         <style>
-        div[data-testid="stPopover"] {
+        div[data-testid="stPopover"] {{
             position: fixed !important;
             top: 56px !important;
             right: 16px !important;
@@ -1922,32 +1989,29 @@ def _render_floating_ai_robot(reg_df: pd.DataFrame, summary_rows: dict, categori
             left: auto !important;
             width: auto !important;
             z-index: 999999 !important;
-        }
-        div[data-testid="stPopover"] > button {
-            width: 68px !important;
-            height: 68px !important;
-            min-width: 68px !important;
+        }}
+        div[data-testid="stPopover"] > button {{
+            width: 72px !important;
+            height: 72px !important;
+            min-width: 72px !important;
             padding: 0 !important;
             border-radius: 50% !important;
-            background: radial-gradient(circle at 35% 30%, #7dd3fc, #0284c7 68%, #1e3a8a) !important;
+            {btn_bg_css}
             border: 3px solid #fde047 !important;
-            box-shadow: 0 8px 24px rgba(14, 165, 233, 0.65) !important;
+            box-shadow: 0 8px 24px rgba(250, 204, 21, 0.55) !important;
             display: flex !important;
             align-items: center !important;
             justify-content: center !important;
-        }
-        div[data-testid="stPopover"] > button p {
-            font-size: 42px !important;
-            margin: 0 !important;
-            line-height: 1 !important;
-        }
-        div[data-testid="stPopover"] > button svg {
+            overflow: hidden !important;
+        }}
+        {btn_text_css}
+        div[data-testid="stPopover"] > button svg {{
             display: none !important;
-        }
-        div[data-testid="stPopover"] > button:hover {
+        }}
+        div[data-testid="stPopover"] > button:hover {{
             transform: scale(1.08);
             border-color: #ffffff !important;
-        }
+        }}
         </style>
         """,
         unsafe_allow_html=True,
@@ -1958,7 +2022,7 @@ def _render_floating_ai_robot(reg_df: pd.DataFrame, summary_rows: dict, categori
             {
                 "role": "assistant",
                 "content": (
-                    f"Сайн байна уу! 🤖 Би **{period_label}**-ийн ослын статистик болон уулзварын симуляцтай холбогдсон AI туслах байна. "
+                    f"Сайн байна уу! Би **{period_label}**-ийн ослын статистик болон уулзварын симуляцтай холбогдсон AI туслах байна. "
                     "Та бичих эсвэл дуу хоолойгоор асуугаад, хариултыг эмэгтэй хоолойгоор сонсож болно."
                 ),
             }
@@ -1969,9 +2033,14 @@ def _render_floating_ai_robot(reg_df: pd.DataFrame, summary_rows: dict, categori
     compact_ctx = _build_dashboard_context(reg_df, summary_rows, categories, period_label, compact=True)
     sim_area = st.session_state.get("active_sim_summary", {}).get("area", "Баруун 4 зам")
 
-    with st.popover("🤖", use_container_width=False):
-        st.markdown("#### 🤖 AI Туслах (Бичих & Дуу хоолой)")
-        st.caption(f"Уулзвар: **{sim_area}** • Хугацаа: **{period_label}**")
+    with st.popover(popover_label, use_container_width=False):
+        hdr_c1, hdr_c2 = st.columns([1, 3.2])
+        with hdr_c1:
+            if gif_data_uri:
+                st.image(gif_data_uri, width=62)
+        with hdr_c2:
+            st.markdown("#### AI Туслах")
+            st.caption(f"Уулзвар: **{sim_area}** • **{period_label}**")
 
         q1, q2 = st.columns(2)
         quick_p = None
@@ -2026,7 +2095,7 @@ def _render_floating_ai_robot(reg_df: pd.DataFrame, summary_rows: dict, categori
 
 def _render_ai_assistant_section(reg_df: pd.DataFrame, summary_rows: dict, categories: dict, period_label: str):
     st.subheader("📊 Автомат Эрсдэлийн Үнэлгээ & Хийх Ажлын Чиглэл")
-    st.caption("Дэлгэцийн баруун дээд буланд байрлах **🤖 AI Робот** дүрс дээр дарж хүссэн үедээ бичих, дуу хоолойгоор асуух болон хариултыг сонсох боломжтой.")
+    st.caption("Дэлгэцийн баруун дээд буланд байрлах хөдөлгөөнт дүрс дээр дарж хүссэн үедээ бичих, дуу хоолойгоор асуух болон хариултыг сонсох боломжтой.")
 
     context_json = _build_dashboard_context(reg_df, summary_rows, categories, period_label, compact=False)
     risk_meta = _compute_rule_risk_score(reg_df, summary_rows, categories)

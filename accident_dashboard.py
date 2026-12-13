@@ -337,33 +337,48 @@ def _render_female_tts_button(text_to_read: str, btn_key: str):
 
 
 @st.cache_data(show_spinner=False)
-def _load_khuukhed_11_data():
+def _load_khuukhed_11_sheets():
+    """khuukhed_11 файлын бүх sheet-ийг (шалтгаан, хэлбэр, байршил гэх мэт) унших."""
     fpath = _find_khuukhed_11_file()
     if not fpath:
-        return None, None
+        return None, {}
     try:
         if fpath.lower().endswith(".csv"):
             df = pd.read_csv(fpath)
-        else:
-            xls = pd.ExcelFile(fpath)
-            df = pd.read_excel(xls, sheet_name=xls.sheet_names[0])
-        return os.path.basename(fpath), df
+            return os.path.basename(fpath), {"Үндсэн": df}
+        xls = pd.ExcelFile(fpath)
+        sheets_dict = {}
+        for s_name in xls.sheet_names:
+            sdf = pd.read_excel(xls, sheet_name=s_name)
+            if sdf is not None and not sdf.empty:
+                sheets_dict[str(s_name).strip()] = sdf
+        return os.path.basename(fpath), sheets_dict
     except Exception:
-        return os.path.basename(fpath), None
+        return os.path.basename(fpath), {}
 
 
 def _build_child_safety_summary(reg_df: pd.DataFrame | None, summary_rows: dict | None, categories: dict | None) -> dict:
-    fname, kdf = _load_khuukhed_11_data()
+    fname, sheets_dict = _load_khuukhed_11_sheets()
+    sheet_summaries = {}
     parsed_rows = []
     total_from_file = {}
 
-    if kdf is not None and not kdf.empty:
-        parsed_rows = kdf.dropna(how="all").head(40).to_dict(orient="records")
-        num_cols = kdf.select_dtypes(include=[np.number]).columns.tolist()
-        for col in num_cols[:6]:
-            s_val = pd.to_numeric(kdf[col], errors="coerce").dropna()
+    for s_name, sdf in sheets_dict.items():
+        clean_df = sdf.dropna(how="all")
+        sheet_summaries[s_name] = {
+            "rows": int(len(clean_df)),
+            "columns": [str(c) for c in clean_df.columns[:8]],
+            "preview": clean_df.head(8).to_dict(orient="records"),
+        }
+        if not parsed_rows and not clean_df.empty:
+            parsed_rows = clean_df.head(20).to_dict(orient="records")
+        num_cols = clean_df.select_dtypes(include=[np.number]).columns.tolist()
+        for col in num_cols[:4]:
+            s_val = pd.to_numeric(clean_df[col], errors="coerce").dropna()
             if not s_val.empty:
-                total_from_file[str(col)] = int(round(float(s_val.sum())))
+                key_lbl = f"{s_name}: {col}"
+                if len(total_from_file) < 6:
+                    total_from_file[key_lbl] = int(round(float(s_val.sum())))
 
     if reg_df is not None and not reg_df.empty:
         nat = (summary_rows or {}).get("Улс", {
@@ -402,7 +417,8 @@ def _build_child_safety_summary(reg_df: pd.DataFrame | None, summary_rows: dict 
 
     return {
         "file_name": fname,
-        "dataframe": kdf,
+        "sheets": sheets_dict,
+        "sheet_summaries": sheet_summaries,
         "records": parsed_rows,
         "numeric_sums": total_from_file,
         "estimated_child_accidents": est_child_acc,
@@ -419,17 +435,17 @@ def _build_child_safety_summary(reg_df: pd.DataFrame | None, summary_rows: dict 
 
 
 def _render_child_expander_below_sim(reg_df: pd.DataFrame | None, summary_rows: dict | None, categories: dict | None):
-    """Симуляц хийдэг хэсгийн яг доор байрлах Хүүхэд цонх (дарахад хүүхдийн тоонууд доошоо гарна)."""
+    """Симуляц хийдэг хэсгийн яг доор байрлах Хүүхэд цонх."""
     with st.expander("👶 Хүүхэд — Хүүхдийн статистик тоон мэдээлэл (khuukhed_11)", expanded=False):
         child_info = _build_child_safety_summary(reg_df, summary_rows, categories)
 
         if child_info["file_name"]:
-            st.success(f"📂 Файл: **`{child_info['file_name']}`**")
+            st.success(f"📂 Файл: **`{child_info['file_name']}`** (Sheet-үүд: {', '.join(child_info['sheets'].keys())})")
         else:
-            st.info("ℹ️ `khuukhed_11.xlsx` файл хараахан олдсонгүй — үндсэн статистик дээрх тооцооллын тоонуудыг харуулж байна (`khuukhed_11.xlsx` нэрээр оруулахад автоматаар уншина).")
+            st.info("ℹ️ `khuukhed_11.xlsx` файл хараахан олдсонгүй — үндсэн статистик дээрх тооцооллын тоонуудыг харуулж байна (`khuukhed_11.xlsx` нэрээр оруулахад бүх sheet-ийг автоматаар уншина).")
 
         if child_info["numeric_sums"]:
-            st.markdown("##### 📊 `khuukhed_11` файлын нийлбэр тоонууд")
+            st.markdown("##### 📊 `khuukhed_11` файлын тоон дүнгүүд")
             cols = st.columns(min(4, len(child_info["numeric_sums"])))
             for idx, (k_name, k_val) in enumerate(list(child_info["numeric_sums"].items())[:4]):
                 cols[idx % len(cols)].metric(str(k_name), f"{k_val:,}")
@@ -440,9 +456,11 @@ def _render_child_expander_below_sim(reg_df: pd.DataFrame | None, summary_rows: 
         c3.metric("Хүүхдийн гэмтэл", f"{child_info['estimated_child_injured']:,}", "Явган / Зорчигч")
         c4.metric("Явган + Зорчигч нийт", f"{(child_info['pedestrian_total_casualties'] + child_info['passenger_total_casualties']):,}", f"Явган: {child_info['pedestrian_total_casualties']:,}")
 
-        if child_info["dataframe"] is not None and not child_info["dataframe"].empty:
-            st.markdown("##### 📋 `khuukhed_11` хүснэгтийн дэлгэрэнгүй тоонууд")
-            st.dataframe(child_info["dataframe"], use_container_width=True, height=300)
+        if child_info["sheets"]:
+            sheet_names = list(child_info["sheets"].keys())
+            sel_sh = st.selectbox("Шалгах хуудас (шалтгаан / хэлбэр / байршил):", sheet_names, key="khuukhed_11_sheet_sel")
+            sel_df = child_info["sheets"][sel_sh]
+            st.dataframe(sel_df, use_container_width=True, height=310)
 
         if child_info["top_child_risk_regions"]:
             reg_ch_df = pd.DataFrame(child_info["top_child_risk_regions"])
@@ -615,7 +633,6 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 font-size: 11px;
             }
 
-            /* Олон зүг зэрэг сонгох 8 зовхисын чагтаар */
             .dir-picker-box {
                 background: #0f172a;
                 border: 1px solid #334155;
@@ -632,7 +649,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             .dir-checks {
                 display: flex;
                 flex-wrap: wrap;
-                gap: 8px;
+                gap: 6px;
                 margin-bottom: 6px;
             }
             .dir-chk {
@@ -741,8 +758,8 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 position: absolute;
                 right: 8px;
                 bottom: 8px;
-                width: 310px;
-                height: 235px;
+                width: 320px;
+                height: 245px;
                 z-index: 800;
                 background: rgba(11, 17, 32, 0.98);
                 border: 1.5px solid #ef4444;
@@ -753,8 +770,8 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 flex-direction: column;
             }
             #cornerRadiusMonitor.expanded {
-                width: 395px;
-                height: 285px;
+                width: 405px;
+                height: 295px;
             }
             #cornerRadiusMonitor.hidden { display: none; }
             .mon-hdr {
@@ -856,7 +873,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
 
         <div class="cmd-panel">
             <div class="dir-picker-box">
-                <div class="dir-picker-title">🧭 Олон зүг зэрэг сонгож зам нэмэх / хасах (2, 3, 4+ зүг) & Тойрог уулзвар</div>
+                <div class="dir-picker-title">🧭 Олон зүг зэрэг сонгож зам нэмэх / хасах & Тойрог уулзвар</div>
                 <div class="dir-checks" id="dirChecksGroup">
                     <label class="dir-chk"><input type="checkbox" value="N"> ↑ Хойд</label>
                     <label class="dir-chk"><input type="checkbox" value="NE"> ↗ Зүүн-Хойд</label>
@@ -1131,7 +1148,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
 
         function updateLegSummary() {
             const cnt = activeLegs.length;
-            let shapeName = roundaboutMode ? "Тойрог уулзвар" : (cnt <= 2 ? "Шулуун зам" : (cnt + " зүг уулзвар"));
+            let shapeName = roundaboutMode ? "Тойрог уулзвар" : (cnt >= 3 ? "4+ зам уулзвар" : "Шулуун зам");
             document.getElementById("stRoadShapeLbl").textContent = shapeName;
             document.getElementById("stRoadCounts").textContent = cnt + " зүг";
             monTitle.textContent = "🎯 " + (roundaboutMode ? "Тойрог • " : "") + activeLegs.join("•");
@@ -1370,20 +1387,35 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             simCars = [];
             if (!activeLegs.length) return;
 
+            const mode = dirSel.value;
             for (let i = 0; i < carsCount; i++) {
                 const legCode = activeLegs[i % activeLegs.length];
                 const slot = Math.floor(i / activeLegs.length);
-                const distFromCenter = Math.min(0.88, 0.22 + slot * 0.14);
+                const distFromCenter = Math.min(0.88, 0.28 + slot * 0.13);
+                let turnIntent = "straight";
+                if (!roundaboutMode && activeLegs.length >= 3) {
+                    if (mode === "no_left_all" || mode === "west_no_left") {
+                        turnIntent = (i % 3 === 0) ? "right" : "straight";
+                    } else if (mode === "no_right_all") {
+                        turnIntent = (i % 3 === 0) ? "left" : "straight";
+                    } else {
+                        if (i % 4 === 1) turnIntent = "right";
+                        else if (i % 4 === 2) turnIntent = "left";
+                    }
+                }
                 simCars.push({
                     legCode: legCode,
+                    turnIntent: turnIntent,
                     distFrac: distFromCenter,
                     inRing: false,
                     ringAngle: COMPASS_ANGLES[legCode] ?? 0,
+                    ringTargetDelta: 0,
+                    ringTraversed: 0,
                     speed: 0.05,
-                    maxSpeed: 0.14 + (slot % 3) * 0.025,
+                    maxSpeed: 0.13 + (slot % 3) * 0.02,
                     stopped: false,
                     waitSec: 0,
-                    color: i % 5 === 0 ? "#38bdf8" : (i % 7 === 0 ? "#fbbf24" : "#f8fafc")
+                    color: turnIntent === "left" ? "#38bdf8" : (turnIntent === "right" ? "#fbbf24" : "#f8fafc")
                 });
             }
         }
@@ -1394,15 +1426,16 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             const H = monCanvas.height;
             const cx = W * 0.5, cy = H * 0.5;
             const maxReach = Math.min(W, H) * 0.47;
-            const roadW = Math.max(14, Math.min(24, 11 + lanesCount * 1.4));
-            const ringRadius = Math.max(22, Math.min(36, roadW * 1.35));
+            const roadW = Math.max(15, Math.min(25, 12 + lanesCount * 1.4));
+            const ringRadius = Math.max(24, Math.min(38, roadW * 1.4));
+            const isIntersection = !roundaboutMode && (activeLegs.length >= 3);
 
             mctx.fillStyle = "#0f172a";
             mctx.fillRect(0, 0, W, H);
 
             // 8 зовхисын бүдэг чиглүүлэгч
             mctx.save();
-            mctx.strokeStyle = "rgba(148, 163, 184, 0.15)";
+            mctx.strokeStyle = "rgba(148, 163, 184, 0.14)";
             mctx.lineWidth = 1;
             Object.keys(COMPASS_ANGLES).forEach(k => {
                 const ang = COMPASS_ANGLES[k];
@@ -1432,7 +1465,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 mctx.lineWidth = 1.2;
                 mctx.setLineDash([4, 4]);
                 mctx.beginPath();
-                mctx.moveTo(cx + Math.cos(ang) * (roundaboutMode ? ringRadius : roadW * 0.6), cy + Math.sin(ang) * (roundaboutMode ? ringRadius : roadW * 0.6));
+                mctx.moveTo(cx + Math.cos(ang) * (roundaboutMode ? ringRadius : roadW * 0.7), cy + Math.sin(ang) * (roundaboutMode ? ringRadius : roadW * 0.7));
                 mctx.lineTo(ex, ey);
                 mctx.stroke();
                 mctx.setLineDash([]);
@@ -1440,7 +1473,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             });
 
             if (roundaboutMode) {
-                // Тойрог уулзварын асфальт цагираг ба дотоод арал
+                // Тойрог уулзварын зөөлөн цагираг ба дотоод арал
                 mctx.strokeStyle = "#475569";
                 mctx.lineWidth = roadW * 0.95;
                 mctx.beginPath();
@@ -1449,13 +1482,21 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
 
                 mctx.fillStyle = "#15803d";
                 mctx.beginPath();
-                mctx.arc(cx, cy, Math.max(8, ringRadius - roadW * 0.48), 0, Math.PI * 2);
+                mctx.arc(cx, cy, Math.max(9, ringRadius - roadW * 0.48), 0, Math.PI * 2);
                 mctx.fill();
-            } else {
+            } else if (isIntersection) {
                 mctx.fillStyle = "#1e293b";
-                mctx.beginPath();
-                mctx.arc(cx, cy, roadW * 0.65, 0, Math.PI * 2);
-                mctx.fill();
+                mctx.fillRect(cx - roadW * 0.85, cy - roadW * 0.85, roadW * 1.7, roadW * 1.7);
+
+                // Явган хүний гарц (зебра) ба зогсох шугам
+                const stopOff = roadW * 1.05;
+                mctx.fillStyle = "#f8fafc";
+                for (let z = -roadW * 0.75; z <= roadW * 0.75; z += 5) {
+                    mctx.fillRect(cx + z - 1.2, cy - stopOff - 4, 2.4, 4);
+                    mctx.fillRect(cx + z - 1.2, cy + stopOff, 2.4, 4);
+                    mctx.fillRect(cx - stopOff - 4, cy + z - 1.2, 4, 2.4);
+                    mctx.fillRect(cx + stopOff, cy + z - 1.2, 4, 2.4);
+                }
             }
 
             // Гэрлэн дохионы хэмнэл
@@ -1466,10 +1507,10 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             let statusColor = "#34d399";
 
             if (roundaboutMode) {
-                statusLabel = "⭕ Тойрог уулзварын урсгал (Чөлөөтэй)";
+                statusLabel = "⭕ Тойрог уулзвар • Зөөлөн урсгал";
                 statusColor = "#c084fc";
-            } else if (activeLegs.length <= 2) {
-                statusLabel = "🟢 Шулуун урсгал (Чөлөөтэй)";
+            } else if (!isIntersection) {
+                statusLabel = "🟢 Шулуун зам • Чөлөөтэй";
                 statusColor = "#34d399";
             } else if (sigMode === "4phase_split") {
                 const pLen = 22;
@@ -1500,7 +1541,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             clockText.style.color = statusColor;
 
             const mode = dirSel.value;
-            const modeMult = roundaboutMode ? 1.22 : ((mode === "no_left_all" || mode === "west_no_left") ? 1.16 : 1.0);
+            const modeMult = roundaboutMode ? 1.15 : ((mode === "no_left_all" || mode === "west_no_left") ? 1.16 : 1.0);
             const loadMult = Math.max(0.55, Math.min(1.55, zoneSpeedKmh / 19.0));
 
             let spdSum = 0, stoppedCnt = 0, waitSum = 0;
@@ -1516,7 +1557,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 const laneLatOff = roadW * 0.24;
 
                 let legGreen = true;
-                if (!roundaboutMode && activeLegs.length > 2) {
+                if (isIntersection) {
                     if (sigMode === "4phase_split") {
                         legGreen = (legIdx === greenLegIndex) && !isYellow;
                     } else {
@@ -1538,8 +1579,8 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                     }
                 }
 
-                const stopThreshold = roundaboutMode ? (ringRadius / maxReach) + 0.06 : 0.24;
-                const nearStop = !roundaboutMode && (c.distFrac > stopThreshold && c.distFrac < stopThreshold + 0.06) && !legGreen;
+                const stopThreshold = roundaboutMode ? (ringRadius / maxReach) + 0.06 : 0.27;
+                const nearStop = isIntersection && (c.distFrac > stopThreshold && c.distFrac < stopThreshold + 0.06) && !legGreen;
 
                 if (blockedAhead || nearStop) {
                     c.speed = Math.max(0, c.speed - 0.35 * dt);
@@ -1552,7 +1593,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 }
 
                 waitSum += c.waitSec;
-                spdSum += (c.speed / 0.14) * zoneSpeedKmh;
+                spdSum += (c.speed / 0.13) * zoneSpeedKmh;
 
                 let x = cx, y = cy, drawAng = moveAng;
 
@@ -1563,17 +1604,21 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                         if (c.distFrac <= entryFrac) {
                             c.inRing = true;
                             c.ringAngle = angIn;
+                            c.ringTraversed = 0;
+                            c.ringTargetDelta = Math.PI * (0.75 + (i % 3) * 0.5);
                         }
                         const rPx = c.distFrac * maxReach;
                         x = cx + Math.cos(angIn) * rPx + Math.cos(perpAng) * laneLatOff;
                         y = cy + Math.sin(angIn) * rPx + Math.sin(perpAng) * laneLatOff;
                     } else {
-                        // Тойргийг цагийн зүүний эсрэг зөөлөн тойрно
-                        c.ringAngle -= c.speed * 5.2 * dt;
+                        // Тойрог дээр жигд, зөөлөн хурдтай тойрно
+                        const stepRad = (c.maxSpeed * 2.4) * dt;
+                        c.ringAngle -= stepRad;
+                        c.ringTraversed += stepRad;
                         x = cx + Math.cos(c.ringAngle) * ringRadius;
                         y = cy + Math.sin(c.ringAngle) * ringRadius;
                         drawAng = c.ringAngle - Math.PI / 2;
-                        if (Math.abs(c.ringAngle - (angIn - Math.PI * 1.25)) < 0.15) {
+                        if (c.ringTraversed >= c.ringTargetDelta) {
                             c.inRing = false;
                             c.distFrac = 0.94;
                             c.waitSec = 0;
@@ -1588,6 +1633,12 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                     const rPx = c.distFrac * maxReach;
                     x = cx + Math.cos(angIn) * rPx + Math.cos(perpAng) * laneLatOff;
                     y = cy + Math.sin(angIn) * rPx + Math.sin(perpAng) * laneLatOff;
+
+                    // 4 замын уулзварын төвд баруун/зүүн эргэлтийн зөөлөн хазайлт
+                    if (isIntersection && c.distFrac < 0.22 && c.turnIntent !== "straight") {
+                        const turnFactor = (0.22 - c.distFrac) / 0.22;
+                        drawAng += (c.turnIntent === "right" ? 0.55 : -0.55) * turnFactor;
+                    }
                 }
 
                 mctx.save();
@@ -1601,6 +1652,10 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 mctx.fillStyle = "#fef08a";
                 mctx.fillRect(4.0, -1.8, 1.5, 1.2);
                 mctx.fillRect(4.0, 0.6, 1.5, 1.2);
+                if (Math.floor(simSec * 4) % 2 === 0 && isIntersection && c.turnIntent !== "straight") {
+                    mctx.fillStyle = "#fb923c";
+                    mctx.fillRect(3.2, c.turnIntent === "left" ? -3.2 : 2.0, 2.2, 1.4);
+                }
                 mctx.restore();
             }
 
@@ -1682,7 +1737,6 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             if (curRisk >= 72) playBeep();
         }
 
-        // Олон зүг нэг дор нэмэх
         document.getElementById("btnAddSelectedDirs").addEventListener("click", function() {
             const chosen = getCheckedDirs();
             if (!chosen.length) {
@@ -1700,7 +1754,6 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             hintPill.textContent = "➕ " + added + " зүг нэмэгдлээ (" + activeLegs.join(" • ") + ")";
         });
 
-        // Олон зүг нэг дор хасах
         document.getElementById("btnDelSelectedDirs").addEventListener("click", function() {
             const chosen = getCheckedDirs();
             if (!chosen.length) {
@@ -1715,7 +1768,6 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
             }
         });
 
-        // Тойрог уулзвар асаах / унтраах
         btnRoundabout.addEventListener("click", function() {
             roundaboutMode = !roundaboutMode;
             this.classList.toggle("active", roundaboutMode);
@@ -1723,7 +1775,7 @@ def _render_ub_micro_traffic_sim(ub_area: str, ub_acc_count: int = 0, weather_ri
                 activeLegs = ["N", "E", "S", "W"];
             }
             rebuildSimEntities();
-            hintPill.textContent = roundaboutMode ? "⭕ Тойрог уулзвар идэвхжлээ" : "✚ Энгийн уулзвар руу шилжлээ";
+            hintPill.textContent = roundaboutMode ? "⭕ Тойрог уулзвар идэвхжлээ" : "✚ 4 замын уулзвар руу шилжлээ";
         });
 
         document.getElementById("btnResetLegs").addEventListener("click", function() {
@@ -1888,7 +1940,6 @@ def _render_weather_and_live_traffic(ub_acc_count: int = 0, reg_df: pd.DataFrame
         ub_area = st.selectbox("Уулзвар / бүс сонгох:", list(UB_DISTRICTS_COORDS.keys()), key="ub_traffic_zone")
         _render_ub_micro_traffic_sim(ub_area, ub_acc_count=ub_acc_count, weather_risk_penalty=weather_penalty)
 
-    # Симуляцын яг доор байрлах Хүүхэд цонх
     _render_child_expander_below_sim(reg_df, summary_rows, categories)
 
 
@@ -1938,11 +1989,11 @@ def _build_dashboard_context(reg_df: pd.DataFrame, summary_rows: dict, categorie
         "summary": {"Улс": nat, "Улаанбаатар": ub, "Орон нутаг": loc},
         "khuukhed_11_stats": {
             "file_name": child_stats["file_name"],
+            "sheets": list(child_info["sheets"].keys()) if "sheets" in child_stats else [],
             "numeric_sums": child_stats["numeric_sums"],
             "estimated_child_accidents": child_stats["estimated_child_accidents"],
             "estimated_child_deaths": child_stats["estimated_child_deaths"],
             "estimated_child_injured": child_stats["estimated_child_injured"],
-            "sample_records": child_stats["records"][:8],
         },
         "active_sim": sim_info,
         "top_regions_deaths": top_regions_death,
@@ -2032,67 +2083,80 @@ def _build_docx_bytes(title: str, period_label: str, content_text: str) -> bytes
     return buf.getvalue()
 
 
-def _render_top_floating_pikachu_and_chat(reg_df: pd.DataFrame, summary_rows: dict, categories: dict, period_label: str):
-    """Үндсэн хуудасны дээд баруун өнцөгт байнга харагдах тунгалаг/ууссан Пикачу GIF товч ба AI Чатбот."""
+def _render_bottom_right_pikachu_chat(reg_df: pd.DataFrame, summary_rows: dict, categories: dict, period_label: str):
+    """Баруун доод буланд хөвөх Пикачу GIF товч — дармагц чатботын цонх шууд нээгдэнэ."""
     gif_data_uri = _load_bot_gif_base64()
 
     if gif_data_uri:
-        top_badge_html = f"""
-        <script>
-        (function() {{
-            const parentDoc = window.parent ? window.parent.document : document;
-            let btn = parentDoc.getElementById("topPikachuFloatBtn");
-            if (!btn) {{
-                btn = parentDoc.createElement("button");
-                btn.id = "topPikachuFloatBtn";
-                btn.title = "AI Туслах руу очих";
-                btn.style.cssText = [
-                    "position: fixed",
-                    "top: 54px",
-                    "right: 14px",
-                    "width: 66px",
-                    "height: 66px",
-                    "border-radius: 50%",
-                    "background-color: #ffffff",
-                    "border: 2.5px solid #facc15",
-                    "box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35)",
-                    "z-index: 999999",
-                    "padding: 3px",
-                    "cursor: pointer",
-                    "display: flex",
-                    "align-items: center",
-                    "justify-content: center",
-                    "overflow: hidden"
-                ].join(";");
-
-                const img = parentDoc.createElement("img");
-                img.src = "{gif_data_uri}";
-                img.style.cssText = [
-                    "width: 100%",
-                    "height: 100%",
-                    "object-fit: contain",
-                    "mix-blend-mode: multiply",
-                    "pointer-events: none"
-                ].join(";");
-                btn.appendChild(img);
-
-                btn.addEventListener("click", function() {{
-                    const anchor = parentDoc.getElementById("aiChatbotAnchor");
-                    if (anchor) {{
-                        anchor.scrollIntoView({{ behavior: "smooth", block: "start" }});
-                    }} else {{
-                        parentDoc.documentElement.scrollTo({{ top: parentDoc.body.scrollHeight, behavior: "smooth" }});
-                    }}
-                }});
-
-                parentDoc.body.appendChild(btn);
-            }}
-        }})();
-        </script>
+        btn_style_css = f"""
+        div[data-testid="stPopover"] > button {{
+            width: 78px !important;
+            height: 78px !important;
+            min-width: 78px !important;
+            padding: 0 !important;
+            border-radius: 50% !important;
+            background-color: #ffffff !important;
+            background-image: url("{gif_data_uri}") !important;
+            background-size: 86% 86% !important;
+            background-position: center !important;
+            background-repeat: no-repeat !important;
+            border: 3px solid #facc15 !important;
+            box-shadow: 0 8px 26px rgba(0, 0, 0, 0.45) !important;
+            overflow: hidden !important;
+        }}
+        div[data-testid="stPopover"] > button * {{
+            opacity: 0 !important;
+            font-size: 0 !important;
+            color: transparent !important;
+            width: 0 !important;
+            height: 0 !important;
+            overflow: hidden !important;
+        }}
         """
-        components.html(top_badge_html, height=0)
+        popover_label = "."
+    else:
+        btn_style_css = """
+        div[data-testid="stPopover"] > button {
+            width: 72px !important;
+            height: 72px !important;
+            min-width: 72px !important;
+            padding: 0 !important;
+            border-radius: 50% !important;
+            background: radial-gradient(circle at 35% 30%, #7dd3fc, #0284c7 68%, #1e3a8a) !important;
+            border: 3px solid #fde047 !important;
+            box-shadow: 0 8px 24px rgba(14, 165, 233, 0.65) !important;
+        }
+        div[data-testid="stPopover"] > button p {
+            font-size: 38px !important;
+            margin: 0 !important;
+        }
+        div[data-testid="stPopover"] > button svg {
+            display: none !important;
+        }
+        """
+        popover_label = "🤖"
 
-    st.markdown('<div id="aiChatbotAnchor"></div>', unsafe_allow_html=True)
+    st.markdown(
+        f"""
+        <style>
+        div[data-testid="stPopover"] {{
+            position: fixed !important;
+            bottom: 20px !important;
+            right: 20px !important;
+            top: auto !important;
+            left: auto !important;
+            width: auto !important;
+            z-index: 999999 !important;
+        }}
+        {btn_style_css}
+        div[data-testid="stPopover"] > button:hover {{
+            transform: scale(1.07);
+            border-color: #ef4444 !important;
+        }}
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
 
     if "acc_ai_messages" not in st.session_state:
         st.session_state.acc_ai_messages = [
@@ -2100,7 +2164,7 @@ def _render_top_floating_pikachu_and_chat(reg_df: pd.DataFrame, summary_rows: di
                 "role": "assistant",
                 "content": (
                     f"Сайн байна уу! Би **{period_label}**-ийн ослын статистик, **`khuukhed_11` хүүхдийн статистик** болон уулзварын симуляцтай холбогдсон AI туслах байна. "
-                    "Та бичих эсвэл дуу хоолойгоор асуугаарай."
+                    "Та эндээс шууд бичиж эсвэл дуу хоолойгоор асуугаарай."
                 ),
             }
         ]
@@ -2110,51 +2174,46 @@ def _render_top_floating_pikachu_and_chat(reg_df: pd.DataFrame, summary_rows: di
     compact_ctx = _build_dashboard_context(reg_df, summary_rows, categories, period_label, compact=True)
     sim_area = st.session_state.get("active_sim_summary", {}).get("area", "Баруун 4 зам")
 
-    with st.container(border=True):
-        h_c1, h_c2 = st.columns([1, 5])
-        with h_c1:
+    with st.popover(popover_label, use_container_width=False):
+        hdr_c1, hdr_c2 = st.columns([1, 3.3])
+        with hdr_c1:
             if gif_data_uri:
-                st.image(gif_data_uri, width=64)
-            else:
-                st.markdown("### 🤖")
-        with h_c2:
-            st.markdown("### AI Туслах (Бичих & Дуу хоолой)")
-            st.caption(f"Уулзвар: **{sim_area}** • `khuukhed_11` хүүхдийн өгөгдөл холбогдсон • **{period_label}**")
+                st.image(gif_data_uri, width=60)
+        with hdr_c2:
+            st.markdown("#### AI Туслах")
+            st.caption(f"Уулзвар: **{sim_area}** • **{period_label}**")
 
-        q1, q2, q3 = st.columns(3)
+        q1, q2 = st.columns(2)
         quick_p = None
         with q1:
-            if st.button("🚦 Уулзварын зөвлөмж", use_container_width=True, key="flt_sim_btn"):
+            if st.button("🚦 Уулзварын зөвлөмж", use_container_width=True, key="pop_sim_btn"):
                 quick_p = f"'{sim_area}' уулзварын хөдөлгөөн, эргэлт ба гэрлэн дохиог яаж тохируулбал осол, түгжрэл буурах вэ?"
         with q2:
-            if st.button("👶 Хүүхдийн статистик (khuukhed_11)", use_container_width=True, key="flt_child_btn"):
+            if st.button("👶 Хүүхдийн статистик", use_container_width=True, key="pop_child_btn"):
                 quick_p = "khuukhed_11 болон хүүхэдтэй холбоотой ослын статистик тоон мэдээллийг тайлбарлаж өгнө үү."
-        with q3:
-            if st.button("📊 Гол дүгнэлт", use_container_width=True, key="flt_stat_btn"):
-                quick_p = "Энэ статистик мэдээлэл дээр үндэслэн хамгийн чухал 3 дүгнэлтийг тоо баримттай товч бичнэ үү."
 
-        voice_in = st.audio_input("🎤 Дуу хоолойгоор асуух", key="floating_voice_in")
+        voice_in = st.audio_input("🎤 Дуу хоолойгоор асуух", key="pop_voice_in")
         voice_p = None
         if voice_in is not None:
             raw_b = voice_in.getvalue()
             sig = f"{len(raw_b)}_{hash(raw_b[:200])}"
             if sig != st.session_state.last_voice_dash_sig:
                 try:
-                    spoken = _transcribe_voice_to_text(voice_in, "temp_voice_flt.wav")
+                    spoken = _transcribe_voice_to_text(voice_in, "temp_voice_pop.wav")
                     st.session_state.last_voice_dash_sig = sig
                     voice_p = spoken
                 except Exception:
                     st.warning("⚠️ Дуу танихад алдаа гарлаа.")
 
-        chat_box = st.container(height=265)
+        chat_box = st.container(height=255)
         with chat_box:
             for idx, m in enumerate(st.session_state.acc_ai_messages[-8:]):
                 with st.chat_message(m["role"]):
                     st.markdown(m["content"])
                     if m["role"] == "assistant":
-                        _render_female_tts_button(m["content"], btn_key=f"msg_{idx}")
+                        _render_female_tts_button(m["content"], btn_key=f"pop_msg_{idx}")
 
-        typed_p = st.chat_input("Асуултаа бичнэ үү...", key="floating_chat_in")
+        typed_p = st.chat_input("Асуултаа бичнэ үү...", key="pop_chat_in")
         final_p = typed_p or voice_p or quick_p
 
         if final_p:
@@ -2171,7 +2230,7 @@ def _render_top_floating_pikachu_and_chat(reg_df: pd.DataFrame, summary_rows: di
                     with st.spinner("Хариулт бэлдэж байна..."):
                         ans = _call_gemini(full_prompt, sys_inst, fast_mode=True)
                     st.markdown(ans)
-                    _render_female_tts_button(ans, btn_key="msg_latest")
+                    _render_female_tts_button(ans, btn_key="pop_msg_latest")
             st.session_state.acc_ai_messages.append({"role": "assistant", "content": ans})
 
 
@@ -2647,7 +2706,7 @@ def render_accident_dashboard():
     st.divider()
 
     _render_ai_assistant_section(reg_df, summary_rows, categories, period_label)
-    _render_top_floating_pikachu_and_chat(reg_df, summary_rows, categories, period_label)
+    _render_bottom_right_pikachu_chat(reg_df, summary_rows, categories, period_label)
 
 
 if __name__ == "__main__":
